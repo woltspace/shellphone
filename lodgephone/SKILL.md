@@ -9,20 +9,26 @@ Your human's own phone app for talking to their wolts. Each wolt is a chat. Mess
 session the way Telegram's do (the lodge starts or resumes it), and a wolt's `notify` comes back into
 its chat. `/sessions`, `/new`, `/wolt NAME`, `/kill` work as on Telegram; answer a list with its number.
 
-## Before you start (ask your human)
-1. **Their email**: the one their Cloudflare login uses. Only that email gets in.
-2. **The address**: a name under their lodge's domain, e.g. `https://lodgephone.<their apps domain>`.
-3. **Team domain and AUD**: Cloudflare Zero Trust > Access > Applications, the app covering that address:
-   its AUD tag (64 hex characters) and the team domain (`NAME.cloudflareaccess.com`).
-   These are not secret, but never guess them. Without them the phone refuses to open (on purpose).
-
-## Set it up
-From a checkout of shellphone (this repo):
+## Install it (like any lodge app)
+When your human asks for Lodge Phone, install it. There's nothing to ask first:
 
 ```bash
-python3 lodgephone/setup.py up --owner THEIR_EMAIL --name THEIR_NAME \
-  --team TEAM.cloudflareaccess.com --aud AUD --url https://lodgephone.THEIR_DOMAIN
+git clone https://github.com/woltspace/shellphone /tmp/shellphone-install
+python3 /tmp/shellphone-install/lodgephone/setup.py up
 ```
+
+`setup.py up` makes Lodge Phone a lodge app (`<wolts_dir>/apps/lodgephone`, with its own `woltspace.json`), adds
+your human and every wolt, switches the connector on, starts the app and shares it at `lodgephone.<their domain>`.
+It reads what it needs from the lodge's own Cloudflare setup (read-only calls; the token stays in the script, never
+printed or stored):
+- **the address**: `lodgephone.` + the domain of the lodge's tunnel;
+- **team and AUD**: from the Access app that covers that address (its own, else the domain's wildcard);
+- **the owner**: the one email that Access app lets in. It is the phone's second lock: the room lets in only the
+  owner, even if the Cloudflare login lets in more people.
+
+It asks only when it can't tell: several emails allowed (it asks which one is your human's), or a token that can't
+read Access (it says which `--team` / `--aud` to give). Pass `--owner`, `--team`, `--aud`, `--url` or `--name`
+to override.
 
 It is safe to run again: it adds only what is missing (a new wolt, say). Then ask your human to
 **restart the lodge once** (`woltspace restart`): the lodge starts connectors when it starts. You never
@@ -67,7 +73,10 @@ The room keeps the history for you: each new "now", each new question and each n
 timeline with its time, next to your human's answers. Don't log anything yourself; just keep the file current.
 No file, or an empty one: nothing shown.
 
-## Pages
+## Pictures, files and pages
+Pictures and files your human sends in your chat reach your session as attachments, their words as the caption
+(up to 10 per message, 50 MB each). You can only fetch files from chats you're in.
+
 `notify --file page.html`: HTML up to 300 KB opens as a page in the phone, anything else as a file. A link to a page
 of your own site (`/wolt/<you>/site/....html`) in your message shows up as a page too.
 

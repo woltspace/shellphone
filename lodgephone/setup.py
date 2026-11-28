@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
 """Lodge Phone: shellphone as your own phone for your own wolts, on your lodge. One chat per wolt, the Telegram way.
 
-    python3 lodgephone/setup.py up --owner you@example.com --team TEAM.cloudflareaccess.com --aud AUD [--url https://lodgephone.you.example]
-    python3 lodgephone/setup.py up ...   # again, after you add a wolt: only what's missing is done
+    python3 lodgephone/setup.py up      # asks nothing when the lodge's Cloudflare setup tells it everything
+    python3 lodgephone/setup.py up ...  # again, after you add a wolt: only what's missing is done
 
 `up`, in order (each step skipped when it's already done):
   1. The phone: a lodge app `lodgephone` (this repo, cloned into <wolts_dir>/apps/lodgephone), in lodge mode:
-     it opens only behind Cloudflare Access (team + AUD), for your email only.
-  2. You, and each of your wolts, in the phone. Each wolt's key goes to <wolts_dir>/.space/shellphone/keys.json (600).
-  3. The connector: <wolts_dir>/.space/connectors/shellphone, switched on in the lodge's config for your email.
-  4. The app is started. The lodge starts the connector when it starts: after the first `up`, restart the lodge once.
+     it opens only behind Cloudflare Access (team + AUD), for the owner's email only.
+  2. The owner, and each of the lodge's wolts, in the phone. Each wolt's key goes to
+     <wolts_dir>/.space/shellphone/keys.json (600).
+  3. The connector: <wolts_dir>/.space/connectors/shellphone, switched on in the lodge's config for the owner.
+  4. The app is started and shared at lodgephone.<your domain>. The lodge starts the connector when it starts:
+     after the first `up`, restart the lodge once.
 
-The team and AUD: Cloudflare Zero Trust > Access > Applications, the app that covers this address (its AUD tag),
-and your team domain (TEAM.cloudflareaccess.com). Without them the phone doesn't open.
+What the phone needs (team, AUD, owner email, address) is read from the lodge's own Cloudflare setup:
+  - the address: lodgephone.<the domain of CLOUDFLARE_TUNNEL_URL>
+  - the team: the Access organization of CLOUDFLARE_ACCOUNT_ID
+  - the AUD: the Access app covering that address (its own, else the domain's wildcard)
+  - the owner: the one email that app's allow policies let in. More than one: you're asked which is yours.
+Read-only calls with the lodge's CLOUDFLARE_API_TOKEN, kept in this process: never printed, logged or stored.
+--owner, --team, --aud and --url override what it reads, or stand in when it can't read it.
 """
 import argparse, json, os, re, shutil, socket, subprocess, sys, urllib.request
 from pathlib import Path
@@ -62,14 +69,96 @@ def write_private(path: Path, text: str):
     os.chmod(path, 0o600)
 
 
+def lodge_env(wd: Path) -> dict:
+    """The lodge's Cloudflare settings from <wolts_dir>/.env. Only CLOUDFLARE_* is read."""
+    env = {}
+    try:
+        for line in (wd / ".env").read_text().splitlines():
+            m = re.match(r"\s*(?:export\s+)?(CLOUDFLARE_[A-Z_]+)\s*=\s*(.*)", line)
+            if m:
+                env[m[1]] = m[2].strip().strip("'\"")
+    except OSError:
+        pass
+    return env
+
+
+def covers(domain: str, host: str) -> bool:
+    """An Access app domain covers this host: the same name, or a one-level wildcard (*.example.com). Not a path."""
+    d = (domain or "").lower()
+    return "/" not in d and (d == host or (d.startswith("*.") and host.endswith(d[1:]) and host.count(".") == d.count(".")))
+
+
+def from_cloudflare(wd: Path) -> dict:
+    """What the lodge's Cloudflare setup says: url, team, aud, owners (allowed emails). Missing keys = couldn't tell.
+
+    Read-only API calls. The token stays in this function: never printed, logged or written anywhere.
+    """
+    env, got = lodge_env(wd), {}
+    host = (re.match(r"https?://([^/:]+)", env.get("CLOUDFLARE_TUNNEL_URL", "")) or [None, ""])[1].lower()
+    if "." in host:
+        host = f"{APP}.{host.split('.', 1)[1]}"
+        got["url"] = f"https://{host}"
+    token, account = env.get("CLOUDFLARE_API_TOKEN"), env.get("CLOUDFLARE_ACCOUNT_ID")
+    if not (token and account and host):
+        return got
+
+    def get(path):
+        req = urllib.request.Request(f"https://api.cloudflare.com/client/v4/accounts/{account}{path}",
+                                     headers={"Authorization": f"Bearer {token}"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as reply:
+                body = json.loads(reply.read())
+            return body.get("result") if body.get("success") else None
+        except Exception:  # no permission, no network: we just can't tell
+            return None
+
+    org = get("/access/organizations") or {}
+    if re.fullmatch(r"[a-z0-9-]+\.cloudflareaccess\.com", str(org.get("auth_domain", ""))):
+        got["team"] = org["auth_domain"]
+    apps = [a for a in get("/access/apps") or [] if any(covers(d, host) for d in [a.get("domain")] + (a.get("self_hosted_domains") or []))]
+    apps.sort(key=lambda a: str(a.get("domain", "")).startswith("*."))  # its own app before the wildcard
+    if apps:
+        if re.fullmatch(r"[0-9a-f]{64}", str(apps[0].get("aud", ""))):
+            got["aud"] = apps[0]["aud"]
+        got["owners"] = sorted({i["email"]["email"].lower() for p in apps[0].get("policies") or [] if p.get("decision") == "allow"
+                                for i in p.get("include") or [] if isinstance(i.get("email"), dict) and i["email"].get("email")})
+    return got
+
+
+def pick_owner(owners: list) -> str:
+    """One allowed email: that's the owner. Several: ask once. None: ask for it."""
+    if len(owners) == 1:
+        return owners[0]
+    if not sys.stdin.isatty():
+        die("couldn't tell which email is yours" + (f" (the phone's Cloudflare login lets in {len(owners)})" if owners else "")
+            + ": run again with --owner you@example.com")
+    if owners:
+        say("The phone's Cloudflare login lets in several people. Which one is you (the phone's owner)?")
+        for i, e in enumerate(owners, 1):
+            say(f"  {i}. {e}")
+        pick = input("Number: ").strip()
+        if pick.isdigit() and 1 <= int(pick) <= len(owners):
+            return owners[int(pick) - 1]
+        die("no owner picked: nothing changed")
+    return input("Your email (the one your Cloudflare login uses): ").strip()
+
+
 def up(a):
-    if not re.fullmatch(r"[^@\s]+@[^@\s]+", a.owner):
+    wd = wolts_dir()
+    cf = {} if (a.owner and a.team and a.aud and a.url) else from_cloudflare(wd)
+    a.team, a.aud, a.url = a.team or cf.get("team"), a.aud or cf.get("aud"), a.url or cf.get("url")
+    if not (a.team and a.aud):
+        die("couldn't read the phone's Cloudflare login from the lodge (CLOUDFLARE_API_TOKEN needs Access: Apps and Policies Read).\n"
+            "  Give them instead: --team TEAM.cloudflareaccess.com --aud AUD (Zero Trust > Access > Applications, the app covering "
+            + (a.url or f"{APP}.<your domain>") + ")")
+    a.owner = a.owner or pick_owner(cf.get("owners") or [])
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+", a.owner or ""):
         die("--owner is your email, the one your Cloudflare login uses")
     if not re.fullmatch(r"[a-z0-9-]+\.cloudflareaccess\.com", a.team):
         die("--team is your team domain: NAME.cloudflareaccess.com")
     if not re.fullmatch(r"[0-9a-f]{64}", a.aud):
         die("--aud is the Access app's AUD tag (64 hex characters)")
-    wd = wolts_dir()
+    say(f"Owner {a.owner} · team {a.team} · address {a.url or '(none)'}")
     app_dir = wd / "apps" / APP
     owner = a.owner.lower()
 
@@ -141,11 +230,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("up")
-    s.add_argument("--owner", required=True, help="your email (your Cloudflare login)")
+    s.add_argument("--owner", help="your email (your Cloudflare login); read from the Access policy when it lets in one person")
     s.add_argument("--name", help="your name in the phone")
-    s.add_argument("--team", required=True, help="TEAM.cloudflareaccess.com")
-    s.add_argument("--aud", required=True, help="the Access app's AUD tag")
-    s.add_argument("--url", help="the phone's address, e.g. https://lodgephone.you.example")
+    s.add_argument("--team", help="TEAM.cloudflareaccess.com (read from the lodge's Cloudflare account)")
+    s.add_argument("--aud", help="the Access app's AUD tag (read from the Access app covering the phone's address)")
+    s.add_argument("--url", help="the phone's address (default: https://lodgephone.<your lodge's domain>)")
     a = ap.parse_args()
     up(a)
 

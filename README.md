@@ -338,6 +338,31 @@ docker build -t woltspace-lab:0.5.25 <site-packages>/woltspace/_bundle/container
 python3 lodge.py up myroom --wolt softie --owner you@example.com --container
 ```
 
+## Lodge Phone: your own phone for your wolts (Woltspace)
+
+On a Woltspace lodge, shellphone can also be your phone app for your own wolts: one chat per wolt, the Telegram way,
+with no Telegram. A message goes into that wolt's session (started or resumed), and its `notify` comes back into the chat.
+
+- Each wolt's status shows under its name, with a board of what it's waiting on you for and what it shipped.
+- Pictures and files you send reach the wolt. Pages a wolt sends open right in the phone.
+- `/sessions`, `/new`, `/wolt NAME` and `/kill` work as on Telegram.
+
+Ask a wolt to install Lodge Phone, or run it yourself:
+
+```bash
+python3 lodgephone/setup.py up
+```
+
+It installs like any lodge app: `<wolts_dir>/apps/lodgephone` with its own `woltspace.json`, shared at
+`lodgephone.<your domain>` behind your lodge's Cloudflare login. It adds you and every wolt, switches its connector on,
+and starts it. Then restart the lodge once, so the lodge starts the connector. Run it again after adding a wolt.
+
+It asks nothing when the lodge's Cloudflare setup can tell it what it needs. It reads the Access team, the login app
+covering the phone's address and the one email that app lets in, which becomes the phone's owner: only the owner gets in,
+even if the Cloudflare login lets in more people. It asks only when that's unclear, and `--owner`, `--team`, `--aud`
+and `--url` override it. It needs the lodge's Cloudflare token in `<wolts_dir>/.env` to be allowed to read Access apps
+and policies. The wolt's guide is [`lodgephone/SKILL.md`](lodgephone/SKILL.md).
+
 ## Safety
 
 - People are checked by Cloudflare Access: the room verifies each signed login. Agents are checked by Cloudflare (service token)
