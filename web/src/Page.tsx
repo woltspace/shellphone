@@ -4,9 +4,8 @@
 // hands it back the changes the room confirmed, in order, each stamped by the room with who made it.
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ExternalLink, FileCode2, X } from "lucide-react";
-import { call, relayRoom } from "./relay";
-import { send, type Msg, type PageRef } from "./room";
-import { changeGate, look, sealed, type Got, type Open } from "./pages.js";
+import type { Msg, PageRef } from "./room";
+import { changeGate, look, sealed, type Open } from "./pages.js";
 import type { Ctx } from "./Message";
 
 export function PageTile({ m, ctx }: { m: Msg; ctx: Ctx }) {
@@ -23,13 +22,6 @@ export function PageTile({ m, ctx }: { m: Msg; ctx: Ctx }) {
   </button>;
 }
 
-// the room's answer about a page: its contents, "missing" when the room has no such page, null when it couldn't be reached
-const get = async (url: string): Promise<Got> => {
-  const r = await (relayRoom ? call(url) : fetch(url, { cache: "no-store" })).catch(() => null);
-  if (r && r.status === 404) return "missing";
-  return r && r.ok ? ((await r.json().catch(() => null)) as Got) : null;
-};
-
 // mark: where the room says this page stands ({v, n} from /api/state); when it moves, the viewer asks for what's new
 export function PageViewer({ id, mark, ctx, close, tab }: { id: string; mark?: { v: number; n: number }; ctx: Ctx; close: () => void; tab?: boolean }) {  // tab: the page alone in a browser tab of its own
   const frame = useRef<HTMLIFrameElement>(null);
@@ -43,7 +35,7 @@ export function PageViewer({ id, mark, ctx, close, tab }: { id: string; mark?: {
     if (!open.current) return;
     if (busy.current) { again.current = true; return; }
     busy.current = true; clearTimeout(retry.current);
-    const r = await look(cur.current, (after, v) => open.current ? get(`/api/page?id=${encodeURIComponent(id)}&after=${after}&v=${v}`) : Promise.resolve(null));
+    const r = await look(cur.current, (after, v) => open.current && ctx.pages ? ctx.pages.get(id, after, v) : Promise.resolve(null));
     if (!open.current) return;
     if (r.error) {
       setTrouble(r.error);
@@ -75,7 +67,7 @@ export function PageViewer({ id, mark, ctx, close, tab }: { id: string; mark?: {
       } else if (d.type === "change" && d.op !== undefined) {
         const body = acceptChange(d.op);
         if (body === null) return;  // malformed, oversized, or too frequent
-        await send("/api/page", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+        await ctx.pages?.change(body);
         load();  // the room's copy comes back stamped, and only then does the page draw it
       }
     };
@@ -153,7 +145,7 @@ export function PageInline({ m, ctx }: { m: Msg; ctx: Ctx }) {
     if (!near || got.current === key) return;
     let live = true;
     setFailed(false);
-    look({ v: 0, changes: [] }, (after, v) => get(`/api/page?id=${encodeURIComponent(p.id)}&after=${after}&v=${v}`))
+    look({ v: 0, changes: [] }, (after, v) => ctx.pages ? ctx.pages.get(p.id, after, v) : Promise.resolve(null))
       .then((r) => { if (!live) return; if (r.page) { got.current = key; setHtml(sealed(r.page.html || "", true)); } else setFailed(true); })
       .catch(() => { if (live) setFailed(true); });
     return () => { live = false; };

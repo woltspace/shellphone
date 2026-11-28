@@ -8,12 +8,15 @@ import { ShareButton } from "./Share";
 import { share } from "./sharefile.js";
 import { FileView, canPreview } from "./FileView";
 import type { FileInfo, Msg, Person, Wolt } from "./room";
+import type { Got } from "./pages.js";
 import { personAvatar, woltAvatar } from "./sprites";
 import { worn } from "./hats";
 import { mentionNames } from "./mentions.js";
 import { Reactable, Reactions, type Reaction } from "./React";
 
-export type Ctx = { me: string; person: (e?: string) => Person; wolts: Wolt[]; people: Person[]; seen: Record<string, string[]>; all: Msg[]; view: (urls: string[], at?: number, names?: string[]) => void; retry?: (cid: string) => void; openPage?: (id: string) => void; busy?: (place: string) => Wolt[]; showTerminal?: (wolt: string) => void; rows?: boolean; tint?: string; openWho?: (who: string) => void; reactions?: (id: string) => Reaction[]; myReaction?: (id: string) => string | undefined; react?: (id: string, emoji: string) => void; terminals?: Record<string, string> };  // openWho: a face tapped anywhere opens its card ("p:email" or "w:name")  // rows: a computer screen's chat, plain lines like Slack instead of bubbles
+// How a page reaches its room. Components never call a server themselves: the app hands them this door.
+export type PageDoor = { get: (id: string, after: number, v: number) => Promise<Got>; change: (body: string) => Promise<unknown> };
+export type Ctx = { me: string; person: (e?: string) => Person; wolts: Wolt[]; people: Person[]; seen: Record<string, string[]>; all: Msg[]; view: (urls: string[], at?: number, names?: string[]) => void; retry?: (cid: string) => void; openPage?: (id: string) => void; busy?: (place: string) => Wolt[]; showTerminal?: (wolt: string) => void; rows?: boolean; openWho?: (who: string) => void; reactions?: (id: string) => Reaction[]; myReaction?: (id: string) => string | undefined; react?: (id: string, emoji: string) => void; terminals?: Record<string, string>; pages?: PageDoor };  // openWho: a face tapped anywhere opens its card ("p:email" or "w:name")  // rows: a computer screen's chat, plain lines like Slack instead of bubbles
 
 const IMAGE = /^(png|jpe?g|gif|webp|avif|heic|bmp)$/i, VIDEO = /^(mp4|mov|m4v|webm)$/i;
 const time = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
