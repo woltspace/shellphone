@@ -967,7 +967,7 @@ export function App() {
         extra={solo ? undefined : humansSwitch} who={solo ? undefined : <><ThreadWho thread={thread} list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={ctx}
           room={state.who ? state.who[thread] || {} : undefined} fallback={state.who_default} host={state.host} main={state.main} /></>}>
         {solo && (() => { const w = chatsByWolt(root ? [root] : [], replies, state, seen)[0]?.wolt, st = w ? state.status?.[w] : undefined;
-          return st ? <StatusPin key={w} status={st} answer={(text) => sayIn(thread, text)} /> : null; })()}
+          return st && w ? <StatusPin key={w} wolt={w} status={st} answer={(text) => sayIn(thread, text)} /> : null; })()}
         <Feed list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={docked ? { ...ctx, rows: true, tint: threadColor(thread) } : ctx} working={state.working || {}} away={state.unreachable} divider={chatsHome ? undefined : (replies.get(thread) || []).length} stick={stickThread} place={thread} humans={humansOn} flip={flipFeed} />
         {/* a chat just started: who will pick it up, and how to bring someone else in */}
         {chatsHome && !solo && root && root.kind !== "wolt" && !(replies.get(thread) || []).length && <p className="flex-none mx-4 mb-2 px-3 py-2 rounded-xl bg-panel border border-line text-center text-[13px] text-dim">

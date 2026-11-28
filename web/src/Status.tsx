@@ -2,12 +2,18 @@
 // it's waiting on you for (answers you tap, sent as your message) and what's next. The wolt keeps it itself
 // (wolt/site/status.json); the room reads it and sends words only.
 import { useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
 
 export type Status = { now: string; waiting: { ask: string; choices: string[] }[]; next: string[] };
 
-export function StatusPin({ status, answer }: { status: Status; answer: (text: string) => void }) {
-  const [open, setOpen] = useState(false);
+// cleared: hidden on this phone until the wolt says something new (its status changes)
+const said = (w: string, s: Status) => w + ":" + JSON.stringify(s);
+const cleared = (key: string) => { try { return localStorage.getItem("status-cleared:" + key.split(":")[0]) === key; } catch { return false; } };
+
+export function StatusPin({ wolt, status, answer }: { wolt: string; status: Status; answer: (text: string) => void }) {
+  const [open, setOpen] = useState(false), key = said(wolt, status), [gone, setGone] = useState(() => cleared(key));
+  if (gone && cleared(key)) return null;
+  const clear = () => { try { localStorage.setItem("status-cleared:" + wolt, key); } catch { /* private mode: cleared until reload */ } setGone(true); };
   const waiting = status.waiting.length;
   return <div className="flex-none bg-[#fffdf8] border-b border-line shadow-[0_2px_8px_#18100a12]">
     <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
@@ -16,6 +22,7 @@ export function StatusPin({ status, answer }: { status: Status; answer: (text: s
       <span className="flex-1 min-w-0 truncate text-[14px]">{status.now || "—"}</span>
       {waiting > 0 && !open && <span className="flex-none rounded-full bg-[#fbf1dc] text-[#9a6b0c] text-[11px] font-bold px-2 py-0.5">{waiting} for you</span>}
       <ChevronDown size={17} className={`flex-none text-dim transition-transform ${open ? "rotate-180" : ""}`} />
+      <span role="button" aria-label="Clear" onClick={(e) => { e.stopPropagation(); clear(); }} className="flex-none -mr-1 w-7 h-7 grid place-items-center rounded-full text-dim active:bg-[#18100a14]"><X size={15} /></span>
     </button>
     {open && <div className="px-3.5 pb-3">
       {status.waiting.map((w, i) => <div key={i} className="mb-2.5">
