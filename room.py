@@ -311,6 +311,12 @@ def main_wolt():
     return first[0]["wolt"] if first else None
 
 
+def chat_main():
+    """Who a new chat includes by itself. A lodge phone has no main agent: every chat is you and the wolt you picked,
+    so nobody joins it unasked (the room may still keep a main wolt for its own bookkeeping)."""
+    return None if os.environ.get("SHELLPHONE_LODGE") else main_wolt()
+
+
 def keep_main(c):
     """Once the host's first wolt is in, it stays the main agent by name, even when it joins again later."""
     if not c.execute("select 1 from meta where key = 'main'").fetchone():
@@ -328,6 +334,8 @@ def hears_main(m, wolt):
         picked = q("select state from thread_who where thread = ? and wolt = ?", m["id"], wolt)
         if picked:
             return picked[0]["state"] == "in"
+    if os.environ.get("SHELLPHONE_LODGE"):  # a lodge phone: only the wolts the chat was started with, or tagged
+        return tagged(m, wolt)
     main = main_wolt()
     return not main or wolt == main or tagged(m, wolt)
 
@@ -472,7 +480,7 @@ def who_now():
         for row in c.execute("select distinct json_extract(data, '$.thread') as t from messages where json_extract(data, '$.thread') is not null "
                              "and json_extract(data, '$.thread') not in (select thread from thread_seen)").fetchall():
             seed(c, row["t"])
-    out, main = {}, main_wolt()
+    out, main = {}, chat_main()
     for row in q("select thread, wolt, state from thread_who where wolt in (select wolt from wolts) order by thread, rowid"):
         out.setdefault(row["thread"], {})[row["wolt"]] = row["state"]
     if main:  # in every thread by default, unless a person switched it off there
@@ -949,7 +957,7 @@ def transcribe(path):
 
 
 def members():
-    main = main_wolt()
+    main = chat_main()
     return {"people": [{"email": e, **p} for e, p in people().items()],
             "wolts": [{"wolt": l["wolt"], "owner": l["owner"], "creature": l["creature"], "voice": bool(l["voice"]),
                        **({"paused": True} if l["paused"] else {}), **({"main": True} if l["wolt"] == main else {})} for l in wolts()]}
@@ -1737,7 +1745,7 @@ def for_person(req, email):
             got, rx = reactions_since(int(rx) if rx.isdigit() else 0, {m["id"] for m in sent})
             if q.get("here") == ["1"]:  # the page is on screen: it sees new messages itself
                 ACTIVE[email] = time.time()
-            return reply(200, {"version": page_version(), "title": title(), "me": email, "host": host(), "members": members(), "working": working_now(), "working_in": working_in_now(), "unreachable": unreachable_now(), "seen": receipts(), "pages": pages_now(), "who": who_now(), "who_default": WHO_DEFAULT, "main": main_wolt(), "looks": looks_now(), "faces": faces_now(), "names": chat_names(), "reactions": got, "rx": rx, **desk_for(email), "terminals": terminals() if email and email == host() else {}, **({"layout": layout_now(), **({"active": active_wolts(), "status": wolt_statuses()} if email == host() else {})} if os.environ.get("SHELLPHONE_LODGE") or DEV else {}), "messages": sent})
+            return reply(200, {"version": page_version(), "title": title(), "me": email, "host": host(), "members": members(), "working": working_now(), "working_in": working_in_now(), "unreachable": unreachable_now(), "seen": receipts(), "pages": pages_now(), "who": who_now(), "who_default": WHO_DEFAULT, "main": chat_main(), "looks": looks_now(), "faces": faces_now(), "names": chat_names(), "reactions": got, "rx": rx, **desk_for(email), "terminals": terminals() if email and email == host() else {}, **({"layout": layout_now(), **({"active": active_wolts(), "status": wolt_statuses()} if email == host() else {})} if os.environ.get("SHELLPHONE_LODGE") or DEV else {}), "messages": sent})
         if path == "/api/sessions":  # a lodge phone: one wolt's sessions, for its card (the host's own lodge: the host only)
             if not (os.environ.get("SHELLPHONE_LODGE") or DEV) or email != host():
                 return reply(404, {"error": "not found"})
@@ -1871,7 +1879,7 @@ def for_person(req, email):
             # saying where an agent already stands in a new chat (the main agent and the room's default: in; one paused in
             # the room: out either way) takes no permission; only a real change does. An agent @tagged in the message is
             # in by the tag, as from the chat box, so saying "in" for it is no change either
-            main = main_wolt()
+            main = chat_main()
             stands = lambda w: "paused" if here[w]["paused"] else "in" if w == main or WHO_DEFAULT == "in" or tagged({"text": text}, w) else "paused"
             if any(st != stands(w) and not may_switch(email, w) for w, st in who.items()):
                 return reply(403, {"error": "only the room's host, or the agent's own keeper, can do that"})
