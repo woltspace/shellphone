@@ -80,9 +80,11 @@ export function NewChatSheet({ ctx, people, wolts, main, fallback, host, only, o
 
 // A lodge phone's new message: every chat is you and one wolt, so no switches. "To:" completes a wolt's name as you
 // type, the wolts are listed under it (working ones first), and tapping one (or Enter) puts it in "To:".
-// Then you write, and Send starts the chat with that wolt.
-export function ToSheet({ ctx, wolts, working, status, only, onStart, onClose }: {
+// Then you write, and Send starts the chat with that wolt. One chat per wolt: a wolt you already have a chat with
+// opens that chat instead (onOpen), the WhatsApp way, so everything you say to a wolt lands in the same place.
+export function ToSheet({ ctx, wolts, working, status, only, hasChat, onOpen, onStart, onClose }: {
   ctx: Ctx; wolts: Wolt[]; working: Record<string, unknown>; status?: Record<string, { now?: string } | undefined>; only?: string;
+  hasChat?: (wolt: string) => boolean; onOpen?: (wolt: string) => void;
   onStart: (text: string, agents: Record<string, boolean>, people: Record<string, boolean>, title: string) => void; onClose: () => void;
 }) {
   const [to, setTo] = useState(only || ""), [q, setQ] = useState(""), [text, setText] = useState(""), [hi, setHi] = useState(0);
@@ -91,7 +93,7 @@ export function ToSheet({ ctx, wolts, working, status, only, onStart, onClose }:
   const busy = (w: string) => !!working[w];
   const list = wolts.filter((w) => !w.paused && (!v || w.wolt.toLowerCase().includes(v)))
     .sort((a, b) => (v ? +b.wolt.toLowerCase().startsWith(v) - +a.wolt.toLowerCase().startsWith(v) : 0) || +busy(b.wolt) - +busy(a.wolt) || a.wolt.localeCompare(b.wolt));
-  const pick = (w: string) => { setTo(w); setQ(""); setHi(0); setTimeout(() => msg.current?.focus(), 0); };
+  const pick = (w: string) => { if (hasChat?.(w) && onOpen) { onOpen(w); return; } setTo(w); setQ(""); setHi(0); setTimeout(() => msg.current?.focus(), 0); };
   const unpick = () => { setTo(""); setTimeout(() => find.current?.focus(), 0); };
   const start = () => { const t = text.trim(); if (!t || !to) return; onStart(t, { [to]: true }, {}, ""); };
   const mark = (n: string) => { const i = v ? n.toLowerCase().indexOf(v) : -1;
@@ -102,7 +104,7 @@ export function ToSheet({ ctx, wolts, working, status, only, onStart, onClose }:
       <img src={woltFace(w.wolt, w.creature)} alt="" className="pixel w-[34px] h-[34px] flex-none" />
       <span className="flex-1 min-w-0">
         <span className="block truncate font-mono font-semibold text-sm" style={{ color: woltColor(w.wolt, ctx.wolts) }}>{mark(w.wolt)}</span>
-        <small className="block truncate text-xs text-dim">{busy(w.wolt) ? "working" + (now ? " · " + now : "") : now || "resting"}</small>
+        <small className="block truncate text-xs text-dim">{busy(w.wolt) ? "working" + (now ? " · " + now : "") : now || "resting"}{hasChat?.(w.wolt) ? "" : " · new chat"}</small>
       </span>
       {busy(w.wolt) && <i className="flex-none w-2 h-2 rounded-full bg-[#3aa45b]" />}
     </button>; };
