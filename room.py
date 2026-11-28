@@ -1595,6 +1595,20 @@ def for_wolt(req, l):
             if len(found) > 1 and not hears(found[0]["id"], l["wolt"]):  # a thread is read by the agents in it
                 return reply(403, {"error": "you're paused in this thread" if where_in(found[0]["id"], l["wolt"]) else "you're not in this thread: a person brings you in, or someone tags you there"})
             return reply(200, {"owner": l["owner"], "members": members(), "messages": found, "reactions": reactions_now({m["id"] for m in found})}) if found else reply(404, {"error": "there's no such thread"})
+        if path == "/lodge/file":  # a picture or file a person shared, for a wolt that hears the message it came with
+            url = q.get("url", [""])[0]
+            m = re.fullmatch(r"files/([0-9a-f]{32}\.[a-z0-9]{1,8})", url)
+            if not m or not (FILES / m.group(1)).is_file():
+                return reply(404, {"error": "there's no such file"})
+            def sees(x):
+                if x.get("kind") == "wolt" and x.get("wolt") == l["wolt"]:
+                    return True
+                return hears(x["thread"], l["wolt"]) if x.get("thread") else hears_main(x, l["wolt"])
+            if not any(any(f.get("url") == url for f in x.get("files") or []) and sees(x) for x in messages()):
+                return reply(403, {"error": "that file came with a message you don't hear"})
+            ext = m.group(1).rsplit(".", 1)[1]
+            kind = FILE_KINDS.get(ext) or mimetypes.types_map.get("." + ext, "application/octet-stream")
+            return reply(200, (FILES / m.group(1)).read_bytes(), kind)
         if path == "/lodge/history":  # a wolt reads further back in the main chat (no read receipts, no working sign)
             last = int(q.get("last", ["30"])[0]) if q.get("last", ["30"])[0].isdigit() else 30
             main = [m for m in messages() if m["kind"] in ("human", "wolt") and not m.get("thread")]

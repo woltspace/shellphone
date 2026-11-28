@@ -17,6 +17,7 @@ Environment (set by the lodge when it starts this program):
 import asyncio
 import json
 import logging
+import mimetypes
 import os
 import re
 import urllib.error
@@ -88,11 +89,59 @@ def room(wolt: str, method: str, path: str, body: dict | bytes | None = None) ->
         return json.loads(reply.read() or b"{}")
 
 
+def room_file(wolt: str, url: str) -> bytes:
+    """A picture or file a person shared, read as `wolt` (the room checks that this wolt hears its message)."""
+    req = urllib.request.Request(ROOM + "/lodge/file?" + urllib.parse.urlencode({"url": url}),
+                                 headers={"Authorization": f"Bearer {KEYS[wolt]}"})
+    with urllib.request.urlopen(req, timeout=60) as reply:
+        return reply.read(MAX_FILE + 1)
+
+
 async def call(wolt, method, path, body=None) -> dict:
     return await asyncio.to_thread(room, wolt, method, path, body)
 
 
 # --- from the room ------------------------------------------------------------------------
+
+MAX_FILE = 50 * 1024 * 1024  # what one picture or file may weigh on its way to a session
+IMAGES = {"png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "bmp"}
+VIDEOS = {"mp4", "mov", "m4v", "webm"}
+
+
+async def hand_files(wolt: str, m: dict, route: dict, sender: str, text: str, reply_to: dict | None) -> bool:
+    """The pictures and files a person sent with a message, saved where the lodge takes them (its uploads dir) and
+    handed in as attachments, the Telegram way: the words ride along as the first one's caption. False: none arrived."""
+    sent = 0
+    for i, f in enumerate((m.get("files") or [])[:10]):
+        url = str(f.get("url") or "")
+        found = re.fullmatch(r"files/([0-9a-f]{32})\.([a-z0-9]{1,8})", url)
+        if not found:
+            continue
+        try:
+            data = await asyncio.to_thread(room_file, wolt, url)
+        except (urllib.error.URLError, OSError) as exc:
+            logger.warning("a file for %s didn't come: %s", wolt, exc)
+            continue
+        if len(data) > MAX_FILE:
+            logger.warning("a file for %s is over %d bytes: not passed on", wolt, MAX_FILE)
+            continue
+        ext = found.group(2)
+        uploads = DATA_DIR / "uploads"
+        uploads.mkdir(parents=True, exist_ok=True)
+        path = uploads / f"{found.group(1)}.{ext}"
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+        media = "image" if ext in IMAGES else "video" if ext in VIDEOS else "file"
+        name = re.sub(r"[\x00-\x1f/\\]", "_", str(f.get("name") or path.name))[:200] or path.name
+        body = {"media": media, "path": str(path), "name": name, "size": len(data),
+                "mime": mimetypes.types_map.get("." + ext, "application/octet-stream"),
+                "caption": (text if not sent else "")[:wire.MAX_TEXT]}
+        if reply_to:
+            body["reply_to"] = reply_to
+        await CLIENT.event("attachment", route, sender, body, f"{NAME}:{wolt}:{m['id']}:{i}")
+        sent += 1
+    return sent > 0
 
 def wolt_of(session: str) -> str:
     return TAIL.sub("", session)
@@ -120,10 +169,14 @@ async def hand_in(wolt: str, m: dict) -> None:
         await CLIENT.event("command", route, sender, {"name": name.lower()[:32], "args": args[:wire.MAX_ARGS]},
                            f"{NAME}:{wolt}:{m['id']}")
         return
+    # the lodge sends a reply to a session's message to that session
+    reply_to = {"from_bot": True, "text": "\n\n---" + FOOTER + "\nsession=" + s["talk"]} if s.get("talk") else None
+    if m.get("files") and await hand_files(wolt, m, route, sender, text, reply_to):
+        return
     if text:
         body = {"text": text[:wire.MAX_TEXT]}
-        if s.get("talk"):  # the lodge sends a reply to a session's message to that session
-            body["reply_to"] = {"from_bot": True, "text": "\n\n---" + FOOTER + "\nsession=" + s["talk"]}
+        if reply_to:
+            body["reply_to"] = reply_to
         await CLIENT.event("message", route, sender, body, f"{NAME}:{wolt}:{m['id']}")
 
 

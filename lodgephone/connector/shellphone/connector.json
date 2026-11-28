@@ -20,7 +20,8 @@
   "events": [
     "message",
     "command",
-    "selection"
+    "selection",
+    "attachment"
   ],
   "route": [
     [
@@ -35,9 +36,10 @@
     ]
   ],
   "help": [
-    "• Each wolt is its own chat",
-    "• /sessions, /new, /wolt NAME, /kill: as on Telegram",
-    "• Answer a list with its number",
-    "• Pages (notify --file page.html) open right in the phone"
+    "\u2022 Each wolt is its own chat",
+    "\u2022 /sessions, /new, /wolt NAME, /kill: as on Telegram",
+    "\u2022 Answer a list with its number",
+    "\u2022 Pages (notify --file page.html) open right in the phone",
+    "\u2022 Pictures and files you send reach the wolt"
   ]
 }

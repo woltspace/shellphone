@@ -18,7 +18,7 @@ import connector_protocol as wire
 class FakeRoom:
     def __init__(self, keys):
         self.keys = keys  # key -> wolt
-        self.messages, self.posts = [], []
+        self.messages, self.posts, self.files = [], [], {}  # files: url -> bytes
         room = self
 
         class H(BaseHTTPRequestHandler):
@@ -40,6 +40,15 @@ class FakeRoom:
             def do_GET(self):
                 if not self.who():
                     return self.answer(401, {"error": "key"})
+                if self.path.startswith("/lodge/file?"):
+                    import urllib.parse
+                    url = urllib.parse.parse_qs(self.path.split("?", 1)[1]).get("url", [""])[0]
+                    if url not in room.files:
+                        return self.answer(404, {"error": "no such file"})
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(room.files[url])))
+                    self.end_headers()
+                    return self.wfile.write(room.files[url])
                 after = int(self.path.split("after=")[1])
                 return self.answer(200, {"messages": [m for m in room.messages if m["n"] > after]})
 
@@ -94,6 +103,25 @@ class ConnectorTest(unittest.TestCase):
 
     def run_(self, coro):
         return asyncio.run(coro)
+
+    def test_pictures_and_files_reach_the_wolt_as_attachments(self):
+        self.run_(self.sc.poll("softie"))
+        a, b = "files/" + "a" * 32 + ".png", "files/" + "b" * 32 + ".pdf"
+        self.room.files = {a: b"PNGDATA", b: b"%PDF"}
+        self.room.say(kind="human", email="owner@example.com", text="look at these", files=[
+            {"name": "shot.png", "url": a, "size": 7, "type": "png"}, {"name": "../notes.pdf", "url": b, "size": 4, "type": "pdf"},
+            {"name": "gone.png", "url": "files/" + "c" * 32 + ".png", "size": 1, "type": "png"}])
+        self.room.say(kind="human", email="owner@example.com", files=[{"name": "x.png", "url": "../../etc/passwd"}])
+        self.run_(self.sc.poll("softie"))
+        got = [(k, b) for k, _, _, b in self.client.events if k != "command"]
+        self.assertEqual([k for k, _ in got], ["attachment", "attachment"])  # no text message twice; the bad ones dropped
+        (_, one), (_, two) = got
+        self.assertEqual((one["media"], one["name"], one["caption"], one["mime"]), ("image", "shot.png", "look at these", "image/png"))
+        self.assertEqual((two["media"], two["name"], two["caption"]), ("file", ".._notes.pdf", ""))
+        uploads = Path(os.environ["WOLTSPACE_CONNECTOR_DATA"]) / "uploads"
+        self.assertEqual(Path(one["path"]).read_bytes(), b"PNGDATA")
+        self.assertEqual(Path(one["path"]).parent, uploads)
+        self.assertEqual(oct(Path(one["path"]).stat().st_mode & 0o777), "0o600")
 
     def test_history_is_not_handed_in(self):
         self.room.say(kind="human", email="owner@example.com", text="old")
