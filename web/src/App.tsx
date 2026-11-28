@@ -16,7 +16,7 @@ import { Profile } from "./Profile";
 import { UPPER } from "./Sky";
 import { AddAgentSheet } from "./AddAgent";
 import { ThreadWho } from "./ThreadWho";
-import { NewChatSheet } from "./NewChat";
+import { NewChatSheet, ToSheet } from "./NewChat";
 import { Home, chatsByWolt } from "./Home";
 import { StatusBoard, StatusLine, type Event as StatusEvent } from "./Status";
 import { InboxSheet, ThreadFooter, chatRows, threadColor, threadTitle, threadWallpaper, ThreadHat, nameChats, named, useChatsHome, unread, rootFresh, useSeen } from "./Threads";
@@ -1043,7 +1043,8 @@ export function App() {
           className={"absolute right-4 bottom-[calc(18px+env(safe-area-inset-bottom))] z-[1400] flex items-center gap-1.5 h-14 pl-4 pr-5 rounded-full border-0 bg-acc text-white font-mono font-bold text-[15px] shadow-[0_4px_14px_#18100a40] cursor-pointer active:scale-95 transition-transform"}>
           <span className="text-2xl leading-none">＋</span>New chat</button>
         : composer)}
-      {starting && <NewChatSheet ctx={ctx} people={state.members.people} wolts={state.members.wolts} main={state.main} fallback={state.who_default} host={state.host} only={only || undefined} onStart={startChat} onClose={() => { setStarting(false); setOnly(""); }} />}
+      {starting && solo && <ToSheet ctx={ctx} wolts={state.members.wolts} working={state.working || {}} status={state.status} only={only || undefined} onStart={startChat} onClose={() => { setStarting(false); setOnly(""); }} />}
+      {starting && !solo && <NewChatSheet ctx={ctx} people={state.members.people} wolts={state.members.wolts} main={state.main} fallback={state.who_default} host={state.host} only={only || undefined} onStart={startChat} onClose={() => { setStarting(false); setOnly(""); }} />}
       {listOpen && <InboxSheet top={hdrH} main={mainFresh} all={main.filter((m) => m.kind === "human" || m.kind === "wolt")} roots={roots} replies={replies} ctx={ctx} seen={seen} current={thread}
         onMain={() => { setListOpen(false); setThread(""); stickMain.current(); }} onOpen={(id) => { setListOpen(false); open(id); }} onClose={() => setListOpen(false)} />}
       {thread && !oneUI && chatSheet(false)}
