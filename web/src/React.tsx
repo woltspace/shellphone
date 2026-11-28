@@ -45,7 +45,7 @@ export function Reactable({ m, ctx, mine, children }: { m: Msg; ctx: Ctx; mine: 
     className={`${big ? "w-10 h-10 text-[24px]" : "w-9 h-9 text-[21px]"} grid place-items-center rounded-full border-0 cursor-pointer leading-none transition-transform active:scale-90 hover:scale-110 ${ctx.myReaction?.(m.id) === e ? "bg-[#18100a14]" : "bg-transparent"}`}>{e}</button>);
   const acts = [...messageActions(m, ctx), { id: "info", label: "Info", icon: <Info size={19} />, run: () => setInfo(true) }];
   return (
-    <div ref={box} className="relative group/react min-w-0 [@media(hover:none)]:select-none [-webkit-touch-callout:none]" data-react-own
+    <div ref={box} className="relative group/react min-w-0 max-w-full [@media(hover:none)]:select-none [-webkit-touch-callout:none]" data-react-own
       onTouchStart={(e) => {
         const t = e.touches[0], a = (e.target as HTMLElement).closest?.("a[href]"), link = a?.getAttribute("href") || undefined;
         if (!link && (e.target as HTMLElement).closest?.("button, audio, video, input, [data-tap]")) return;

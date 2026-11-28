@@ -168,7 +168,7 @@ export function Message({ m, ctx, firstOfRun, footer, wallpaper }: { m: Msg; ctx
             {!human && <span className="font-mono text-[10.5px] text-dim">{owner === ctx.me ? "yours" : who.name + "'s"}</span>}
             {human && who.guest && <span title="Came in with the invite link: this name wasn't checked" className="font-mono text-[10.5px] px-1 rounded border border-line text-dim">guest</span>}</div>}
           {m.files?.length ? relayRoom ? <div className="font-mono text-xs opacity-80 mb-1">[{m.files.length === 1 ? "a file" : m.files.length + " files"}, not shown in this room yet]</div> : <Files m={m} ctx={ctx} /> : null}
-          {m.audio ? <div className="min-w-[260px]"><Voice m={m} ctx={ctx} /></div> : m.text ? <div className="text-[14.5px] leading-[1.45] whitespace-pre-wrap break-words"><Words text={m.text} ctx={ctx} /></div> : null}
+          {m.audio ? <div className="min-w-[260px]"><Voice m={m} ctx={ctx} /></div> : m.text ? <div className="text-[14.5px] leading-[1.45] whitespace-pre-wrap break-words [overflow-wrap:anywhere]"><Words text={m.text} ctx={ctx} /></div> : null}
           {m.failed && !m.audio && <Unsent m={m} ctx={ctx} />}
           <Card msg={m} all={ctx.all} />
           {m.page && <PageInline m={m} ctx={ctx} />}
@@ -197,7 +197,7 @@ export function Message({ m, ctx, firstOfRun, footer, wallpaper }: { m: Msg; ctx
         <div className={wallpaper ? `rounded-lg border px-2.5 py-1.5 ${solid.backgroundColor ? "" : "bg-panel"} border-line` : ""} style={wallpaper ? solid : undefined}>
         {!mine && firstOfRun && <div className="font-mono text-[11px] text-dim lowercase mb-0.5" style={!human ? { color: woltColor(m.wolt, ctx.wolts) } : undefined}>[{name}]{human && who.guest && <span title="Came in with the invite link: this name wasn't checked" className="ml-1 px-1 rounded border border-line normal-case">guest</span>}</div>}
         {m.files?.length ? relayRoom ? <div className="font-mono text-xs text-dim mb-1">[{m.files.length === 1 ? "a file" : m.files.length + " files"}, not shown in this room yet]</div> : <Files m={m} ctx={ctx} /> : null}
-        {m.audio ? <Voice m={m} ctx={ctx} /> : m.text ? <div className="text-[15px] leading-snug whitespace-pre-wrap break-words"><Words text={m.text} ctx={ctx} /></div> : null}
+        {m.audio ? <Voice m={m} ctx={ctx} /> : m.text ? <div className="text-[15px] leading-snug whitespace-pre-wrap break-words [overflow-wrap:anywhere]"><Words text={m.text} ctx={ctx} /></div> : null}
         {m.failed && !m.audio && <Unsent m={m} ctx={ctx} />}
         <Card msg={m} all={ctx.all} />
         {m.page && <PageInline m={m} ctx={ctx} />}

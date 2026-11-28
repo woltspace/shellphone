@@ -496,6 +496,8 @@ def where_in(tid, wolt):
     row = q("select state from thread_who where thread = ? and wolt = ?", tid, wolt)
     if row:
         return row[0]["state"]
+    if os.environ.get("SHELLPHONE_LODGE"):  # a lodge phone: every chat is you and one wolt, the main one included
+        return None
     return "in" if wolt == main_wolt() else None  # the main agent: in every thread unless switched off there
 
 
