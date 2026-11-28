@@ -1,5 +1,5 @@
 // A lodge phone: the wolt's status, pinned on top of your chat with it. One line (what it's on now); tap it for what
-// it's waiting on you for (answers you tap, sent as your message) and what's next. The wolt keeps it itself
+// it's waiting on you for (answers you tap, sent as your message with the question quoted above it, so the wolt knows which one) and what's next. The wolt keeps it itself
 // (wolt/site/status.json); the room reads it and sends words only.
 import { useState } from "react";
 import { ChevronDown, X } from "lucide-react";
@@ -27,7 +27,7 @@ export function StatusPin({ wolt, status, answer }: { wolt: string; status: Stat
     {open && <div className="px-3.5 pb-3">
       {status.waiting.map((w, i) => <div key={i} className="mb-2.5">
         <div className="text-[13.5px]"><b className="text-[#9a6b0c]">Waiting on you: </b>{w.ask}</div>
-        {w.choices.length > 0 && <div className="flex gap-1.5 mt-1.5">{w.choices.map((c, j) => <button key={c} type="button" onClick={() => { answer(c); setOpen(false); }}
+        {w.choices.length > 0 && <div className="flex gap-1.5 mt-1.5">{w.choices.map((c, j) => <button key={c} type="button" onClick={() => { answer(`↩ ${w.ask}\n${c}`); setOpen(false); }}
           className={`flex-1 h-9 rounded-[10px] text-[13.5px] font-semibold cursor-pointer active:scale-95 transition-transform ${j === 0 ? "bg-acc text-white border-0" : "bg-paper border border-line"}`}>{c}</button>)}</div>}
       </div>)}
       {status.next.length > 0 && <div className="text-[13px] text-dim"><b className="text-ink">Next: </b>{status.next.join(" · ")}</div>}
