@@ -90,6 +90,7 @@ create table if not exists page_changes(page text not null, n integer not null, 
                                         primary key(page, n));
 create table if not exists thread_who(thread text not null, wolt text not null, state text not null, primary key(thread, wolt));
 create table if not exists thread_seen(thread text primary key);
+create table if not exists status_log(n integer primary key autoincrement, wolt text not null, at real not null, kind text not null, text text not null);
 create table if not exists working_in(wolt text not null, thread text not null, until real not null, primary key(wolt, thread));
 create table if not exists looks(wolt text primary key, look text not null);
 create table if not exists faces(email text primary key, face text not null);
@@ -1012,7 +1013,35 @@ def check_status(d):
     out["waiting"] = [{"ask": words(w.get("ask"), 200), "choices": [words(c, 40) for c in (w.get("choices") or [])[:4] if words(c, 40)]}
                       for w in (d.get("waiting") or [])[:3] if isinstance(w, dict) and words(w.get("ask"), 200)]
     out["next"] = [words(n, 120) for n in (d.get("next") or [])[:6] if words(n, 120)]
-    return out if out["now"] or out["waiting"] or out["next"] else None
+    out["live"] = [words(n, 120) for n in (d.get("live") or [])[:8] if words(n, 120)]
+    return out if out["now"] or out["waiting"] or out["next"] or out["live"] else None
+
+
+def log_status(wolt, got):
+    """The board's history: what changed since the wolt's last status (a new "now", a new question, something newly live).
+    The room writes it down, so a wolt keeps only its current status.json and never logs anything twice."""
+    key = "status:" + wolt
+    row = q("select value from meta where key = ?", key)
+    was = json.loads(row[0]["value"]) if row else None
+    if was == got:
+        return
+    now, events = time.time(), []
+    if got["now"] and (not was or was.get("now") != got["now"]):
+        events.append(("now", got["now"]))
+    asked = {w.get("ask") for w in (was or {}).get("waiting", [])}
+    events += [("asked", w["ask"]) for w in got["waiting"] if w["ask"] not in asked]
+    if was:  # the first status the room sees: what's live is old news, only what goes live from now on is history
+        events += [("shipped", x) for x in got["live"] if x not in set(was.get("live", []))]
+    with tx() as c:
+        c.execute("insert or replace into meta values (?, ?)", (key, json.dumps(got)))
+        for kind, text in events:
+            c.execute("insert into status_log(wolt, at, kind, text) values (?, ?, ?, ?)", (wolt, now, kind, text))
+        c.execute("delete from status_log where wolt = ? and n not in (select n from status_log where wolt = ? order by n desc limit 500)", (wolt, wolt))
+
+
+def status_history(wolt, limit=200):
+    return [{"at": x["at"], "kind": x["kind"], "text": x["text"]}
+            for x in q("select at, kind, text from status_log where wolt = ? order by n desc limit ?", wolt, limit)]
 
 
 def wolt_statuses():
@@ -1026,6 +1055,7 @@ def wolt_statuses():
                     got = check_status(json.loads(r.read(20_000)))
                 if got:
                     found[l["wolt"]] = got
+                    log_status(l["wolt"], got)
             except Exception:
                 pass  # no status, or not readable: nothing pinned
         _status["all"] = found
@@ -1713,6 +1743,10 @@ def for_person(req, email):
                 return reply(404, {"error": "not found"})
             got = wolt_sessions(q.get("wolt", [""])[0])
             return reply(200, {"sessions": got}) if got is not None else reply(502, {"error": "the lodge isn't answering"})
+        if path == "/api/status/history":  # a lodge phone: one wolt's board history (the host only)
+            if not (os.environ.get("SHELLPHONE_LODGE") or DEV) or email != host():
+                return reply(404, {"error": "not found"})
+            return reply(200, {"history": status_history(q.get("wolt", [""])[0])})
         if path == "/api/page":  # a page someone opens: its HTML and its changes (see /lodge/page)
             view = page_view(q.get("id", [""])[0], after, int(q.get("v", ["0"])[0] or 0))
             return reply(200, view) if view else reply(404, {"error": "there's no such page"})
