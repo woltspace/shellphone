@@ -15,8 +15,9 @@ const drafts = new Map<string, string>();
 const attached = new Map<string, { f: File; url?: string }[]>();  // and the files waiting with it
 const MOST = 10;  // files in one message (the room takes no more)
 
-export function Composer({ draft, wolts, people = [], working = {}, host, me, onText, onFiles, onMic, placeholder }: {
+export function Composer({ draft, wolts, people = [], working = {}, host, me, onText, onFiles, onMic, placeholder, lodge }: {
   draft: string; wolts: Wolt[]; people?: Person[]; working?: Record<string, unknown>; host?: string; me: string; onText: (t: string) => void; onFiles: (f: File[], text: string) => void; onMic: () => void; placeholder?: string;
+  lodge?: boolean;  // a lodge phone: / lists the lodge's own commands for this chat's wolt
 }) {
   const [text, setTextNow] = useState(() => drafts.get(draft) || "");
   const setText = (t: string) => { setTextNow(t); if (t) drafts.set(draft, t); else drafts.delete(draft); };
@@ -49,7 +50,18 @@ export function Composer({ draft, wolts, people = [], working = {}, host, me, on
   const deaf = wolts.filter((w) => w.paused && new RegExp(`(?:^|\\s)@${w.wolt.replace(/[-]/g, "\\-")}(?![\\w-])`, "i").test(text)).map((w) => w.wolt);
   const all = awake.map((w) => "@" + w.wolt).join(" ");
   const mine = awake.filter((w) => w.owner === me).map((w) => "@" + w.wolt), others = awake.filter((w) => w.owner !== me).map((w) => "@" + w.wolt);
-  const slash = awake.length && text.startsWith("/") && !text.includes(" ") ? [
+  // a lodge phone's chat is one wolt: / offers the lodge commands, and picking one puts it in the box to send
+  const lodgeCmds: { tag: string; text: string; say?: string }[] = [
+    { tag: "new", text: "/new", say: "start a fresh session with this wolt" },
+    { tag: "sessions", text: "/sessions", say: "the running sessions, with links" },
+    { tag: "talk", text: "/talk", say: "pick which session this chat talks to" },
+    { tag: "kill", text: "/kill ", say: "stop a session" },
+    { tag: "apps", text: "/apps", say: "the lodge's apps and their links" },
+    { tag: "help", text: "/help", say: "every command" },
+  ];
+  const slash: { tag: string; text: string; say?: string }[] = lodge && text.startsWith("/") && !text.includes(" ")
+    ? lodgeCmds.filter((s) => s.tag.startsWith(text.slice(1).toLowerCase()))
+    : awake.length && text.startsWith("/") && !text.includes(" ") ? [
     { tag: "status", text: `${all} what are you each working on right now?` },
     { tag: "review", text: `${others[0] || all} please review ` },
     { tag: "summary", text: `${mine[0] || all} sum up what this room decided so far` },
@@ -94,7 +106,7 @@ export function Composer({ draft, wolts, people = [], working = {}, host, me, on
             : w.wolt in working ? <span className="flex-none text-[11px] font-mono text-acc border border-line rounded-lg px-1.5">working…</span> : null}
         </button>; })}
       </div>}
-      {slash.length > 0 && <div className={menu}>{slash.map((s) => <button key={s.tag} type="button" className={item} onClick={() => set(s.text)}><b className="text-acc">/{s.tag}</b> <span className="text-dim">{s.text}</span></button>)}</div>}
+      {slash.length > 0 && <div className={menu}>{slash.map((s) => <button key={s.tag} type="button" className={item} onClick={() => set(s.text)}><b className="text-acc">/{s.tag}</b> <span className="text-dim">{s.say || s.text}</span></button>)}</div>}
       {deaf.length > 0 && <div className="flex items-center gap-2 mx-1 mb-2 px-3 py-2 rounded-[10px] border border-acc bg-[#fbe9df] text-sm"><Pause size={15} className="flex-none text-acc" />
         <span><b className="font-mono">{deaf.join(", ")}</b> {deaf.length > 1 ? "are" : "is"} paused and won't get this.</span></div>}
       {full && <div className="pl-11 pb-1 text-xs text-acc">{MOST} at most in one message</div>}

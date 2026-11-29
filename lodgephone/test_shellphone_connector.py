@@ -209,6 +209,10 @@ class ConnectorTest(unittest.TestCase):
         self.run_(self.sc.poll("softie"))
         self.assertEqual(self.client.events[-1][0], "selection")
         self.assertEqual(self.client.events[-1][3], {"action": "stop:softie-a"})
+        # dictated: "/ new doesn't show up" is /new for this chat's wolt, never a switch to a wolt called "doesn't"
+        self.room.say(kind="human", email="owner@example.com", text="/ new doesn't show up")
+        self.run_(self.sc.poll("softie"))
+        self.assertEqual(self.client.events[-1][0:1] + (self.client.events[-1][3],), ("command", {"name": "new", "args": []}))
 
     def test_notify_lands_in_the_wolts_own_chat(self):
         text = "🦝 UXwolt: done!" + "\n\n---" + self.sc.FOOTER + "\nhttps://lodge.example/tui?session=UXwolt-sly-den-eaaf70"

@@ -166,6 +166,8 @@ async def hand_in(wolt: str, m: dict) -> None:
         return
     if text.startswith("/") and len(text) > 1:  # /sessions, /new, /wolt NAME ... as on Telegram
         name, *args = text[1:].split()
+        if name.lower() == "new":  # this chat is this wolt: words after /new are not a wolt to switch to
+            args = []
         await CLIENT.event("command", route, sender, {"name": name.lower()[:32], "args": args[:wire.MAX_ARGS]},
                            f"{NAME}:{wolt}:{m['id']}")
         return
