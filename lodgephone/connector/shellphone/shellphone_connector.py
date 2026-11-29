@@ -168,6 +168,8 @@ async def hand_in(wolt: str, m: dict) -> None:
         name, *args = text[1:].split()
         if name.lower() == "new":  # this chat is this wolt: words after /new are not a wolt to switch to
             args = []
+            if s.pop("talk", None):  # and a fresh session means talking to it: a /talk pin to an older one goes
+                save()
         await CLIENT.event("command", route, sender, {"name": name.lower()[:32], "args": args[:wire.MAX_ARGS]},
                            f"{NAME}:{wolt}:{m['id']}")
         return
@@ -293,14 +295,18 @@ async def post(wolt: str, text: str, voice: bool = False, meta: dict | None = No
 
 
 def quiet(wolt: str, text: str) -> str:
-    """The lodge's own status lines: a session opened is remembered (for Open terminal), not shown."""
+    """The lodge's own status lines: the session is remembered (for Open terminal), and said in one short line only
+    when it changes, so the owner always knows who they're talking to."""
     s = STATE.setdefault(wolt, {})
     found = NEW_SESSION.fullmatch(text.strip())
     if found:
+        before = s.get("session") or ""
         s["terminal"] = found.group(2) if found.group(2).startswith("https://") else ""
         got = SESSION.search(found.group(2))
         s["session"] = got.group(1) if got else ""
-        return ""
+        if "new session for" in text:
+            return f"New session: {s['session']}" if s["session"] else ""
+        return f"Now talking to {s['session']}" if before and s["session"] and s["session"] != before else ""
     return "" if PICKED.fullmatch(text.strip()) else text
 
 

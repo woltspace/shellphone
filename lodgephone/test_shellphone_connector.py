@@ -174,6 +174,11 @@ class ConnectorTest(unittest.TestCase):
         self.run_(self.sc.on_say({"route": {"chat_id": "softie"}, "reply": wire.reply_to_wire(Reply("🪵 sent to softie-a-b-abc123\nhttps://lodge.example/tui?session=softie-a-b-abc123"))}))
         self.assertEqual(self.room.posts, [])
         self.assertEqual(self.sc.STATE["softie"]["session"], "softie-a-b-abc123")
+        # the same session again stays quiet; another one is said, once
+        self.run_(self.sc.on_say({"route": {"chat_id": "softie"}, "reply": wire.reply_to_wire(Reply("🪵 sent to softie-a-b-abc123\nhttps://lodge.example/tui?session=softie-a-b-abc123"))}))
+        self.assertEqual(self.room.posts, [])
+        self.run_(self.sc.on_say({"route": {"chat_id": "softie"}, "reply": wire.reply_to_wire(Reply("🪵 sent to softie-c-d-def456\nhttps://lodge.example/tui?session=softie-c-d-def456"))}))
+        self.assertEqual([p[1]["text"] for p in self.room.posts], ["Now talking to softie-c-d-def456"])
 
     def test_strangers_wolts_and_unheard_are_ignored(self):
         self.run_(self.sc.poll("softie"))
@@ -213,6 +218,15 @@ class ConnectorTest(unittest.TestCase):
         self.room.say(kind="human", email="owner@example.com", text="/ new doesn't show up")
         self.run_(self.sc.poll("softie"))
         self.assertEqual(self.client.events[-1][0:1] + (self.client.events[-1][3],), ("command", {"name": "new", "args": []}))
+        # /new also ends a /talk pin: after it, the owner talks to the new session
+        self.sc.STATE["softie"]["talk"] = "softie-old-pin-abc123"
+        self.room.say(kind="human", email="owner@example.com", text="/new")
+        self.run_(self.sc.poll("softie"))
+        self.assertNotIn("talk", self.sc.STATE["softie"])
+        self.room.say(kind="human", email="owner@example.com", text="hi new one")
+        self.run_(self.sc.poll("softie"))
+        self.assertEqual(self.client.events[-1][0], "message")
+        self.assertNotIn("reply_to", self.client.events[-1][3])
 
     def test_notify_lands_in_the_wolts_own_chat(self):
         text = "🦝 UXwolt: done!" + "\n\n---" + self.sc.FOOTER + "\nhttps://lodge.example/tui?session=UXwolt-sly-den-eaaf70"
@@ -232,7 +246,7 @@ class ConnectorTest(unittest.TestCase):
         say = lambda t: self.run_(self.sc.on_say({"route": {"chat_id": "softie"}, "reply": wire.reply_to_wire(Reply(t))}))
         say("active wolt set to softie. next message starts a session.")
         say("🪵 new session for softie\nhttps://lodge.example/tui?session=softie-burly-hollow-efccf9")
-        self.assertEqual(self.room.posts, [])
+        self.assertEqual([p[1]["text"] for p in self.room.posts], ["New session: softie-burly-hollow-efccf9"])
         say("hello")
         self.assertEqual(self.room.posts[-1][1]["terminal"], "https://lodge.example/tui?session=softie-burly-hollow-efccf9")
         self.assertEqual(self.room.posts[-1][1]["meta"]["session"], "softie-burly-hollow-efccf9")
