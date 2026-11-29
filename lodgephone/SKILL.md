@@ -34,6 +34,11 @@ It is safe to run again: it adds only what is missing (a new wolt, say). Then as
 **restart the lodge once** (`woltspace restart`): the lodge starts connectors when it starts. You never
 restart the lodge yourself.
 
+After an update that only changes the phone's connector program (`.space/connectors/shellphone`), the lodge
+doesn't need a restart. On a lodge that has `woltspace connector restart`, ask your human to run
+`woltspace connector restart shellphone`, or to tap **Restart** on the Connectors page. Every other connector
+and every session stay up.
+
 ## Check it
 1. Your human opens the address on their phone, logs in with their email, adds it to the home screen.
 2. They send a message in your chat: you get it in a new session; answer with
