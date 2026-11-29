@@ -517,6 +517,9 @@ class FrontDoor(unittest.TestCase):
         self.assertIn("paused", run("page", "change", pid, cwd=other, stdin="1").stderr)  # a paused agent is off here too
         self.assertIn("paused", run("page", "get", pid, cwd=other).stderr)
         self.assertEqual(r.state()["pages"], {pid: {"v": 2, "n": 2}})
+        (work / "near.html").write_text('<p class="a">"x"</p>\n' * 12_000)  # under the limit, but its JSON is longer than 200 KB
+        near = run("post", "--page", "near.html", "--title", "Near", cwd=work, stdin="")
+        self.assertEqual(near.returncode, 0, near.stderr)
 
     def test_a_new_chat_starts_with_the_audience_chosen_and_restating_takes_no_permission(self):
         import importlib, io, contextlib

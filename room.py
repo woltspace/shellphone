@@ -1653,7 +1653,8 @@ def for_wolt(req, l):
         with tx() as c:
             stop_working(c, l["wolt"], where.get("thread") or "")  # done here; still lit wherever else it is working
         return reply(200, m)
-    data = json.loads(req.read(200_000) or b"{}")
+    # a page may be PAGE_HTML long, and JSON escapes its quotes and line breaks: read enough for that
+    data = json.loads(req.read(4 * PAGE_HTML) or b"{}")
     if path == "/lodge/react":  # an agent reacts to a message it hears ({"id", "emoji"}; an empty emoji takes it back)
         m = message(str(data.get("id") or ""))
         if not m or m["kind"] not in ("human", "wolt") or not heard(m, l["wolt"]):
