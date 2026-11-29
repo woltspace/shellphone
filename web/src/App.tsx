@@ -12,7 +12,7 @@ import { WoltStrip, usePullDown, type Who } from "./WoltStrip";
 import { Sidebar } from "./Sidebar";
 import { ChatSide } from "./ChatSide";
 import { LinkModal, roomInvite } from "./InviteModal";
-import { Profile } from "./Profile";
+import { Profile, SessionSheet } from "./Profile";
 import { UPPER } from "./Sky";
 import { AddAgentSheet } from "./AddAgent";
 import { ThreadWho } from "./ThreadWho";
@@ -667,6 +667,7 @@ export function App() {
   // Home as the chats: no main chat to talk in. Every thread is a chat, and so is every message said in the main chat, by a
   // person or a wolt: it starts one, and the answers go under it. There is no lobby.
   const chatsHome = useChatsHome(), [lobby, setLobby] = useState(false), [starting, setStarting] = useState(false);
+  const [sessions, setSessions] = useState<{ wolt: string; current: string; terminal?: string } | null>(null);  // a lodge phone: the session sheet
   // the sky above the scene stays hidden until you pull down for it: the chats open scrolled just past it
   // (once per time the list appears, as soon as it's tall enough to scroll that far)
   const skyTucked = useRef(false);
@@ -946,12 +947,12 @@ export function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || viewing) return;  // the picture viewer closes itself
-      if (paging) setPaging(""); else if (who) setWho(""); else if (starting) setStarting(false); else if (adding) setAdding(false);
+      if (paging) setPaging(""); else if (sessions) setSessions(null); else if (who) setWho(""); else if (starting) setStarting(false); else if (adding) setAdding(false);
       else if (menu) setMenu(false); else if (listOpen) setListOpen(false); else if (phoneSide) setPhoneSide(false); else return;
       e.preventDefault();
     };
     addEventListener("keydown", key); return () => removeEventListener("keydown", key);
-  }, [viewing, paging, who, starting, adding, menu, listOpen, phoneSide]);
+  }, [viewing, paging, sessions, who, starting, adding, menu, listOpen, phoneSide]);
   useEffect(() => setPhoneSide(false), [thread]);
   // the side pane beside the open chat (who's in it, pages, files): open by default on a wide screen, remembered here
   const [sideOn, setSideOn] = useState(() => { try { return localStorage.getItem("side") !== "0"; } catch { return true; } });
@@ -980,7 +981,9 @@ export function App() {
           // which session of the wolt this chat talks to now: the one its connector last named (a /new or a switch moves it)
           const ses = list.filter((m) => m.meta?.session).at(-1)?.meta?.session || "", short = w ? ses.replace(`${w}-`, "").replace(/-[0-9a-f]{6}$/, "") : ses;
           const line = st && w ? <StatusLine key={w} wolt={w} status={st} lastAt={list.filter((m) => m.kind === "wolt").at(-1)?.at} answer={(text) => sayIn(thread, text)} onBoard={() => openBoard(w)} /> : undefined;
-          return line || short ? <>{line}{short && <div className="text-[11px] font-mono text-dim truncate" title={ses}>session: {short}</div>}</> : undefined; })() : undefined}
+          const term = list.filter((m) => m.terminal).at(-1)?.terminal;
+          return line || short ? <>{line}{w && <button type="button" onClick={() => setSessions({ wolt: w, current: ses, terminal: term })} title={ses}
+            className="block max-w-full p-0 border-0 bg-transparent text-left text-[11px] font-mono text-dim truncate cursor-pointer active:opacity-60">session: {short || "the lodge's pick"} ▾</button>}</> : undefined; })() : undefined}
         extra={solo ? undefined : humansSwitch} who={solo ? undefined : <><ThreadWho thread={thread} list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={ctx}
           room={state.who ? state.who[thread] || {} : undefined} fallback={state.who_default} host={state.host} main={state.main} /></>}>
         <Feed list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={docked ? { ...ctx, rows: true } : ctx} working={state.working || {}} away={state.unreachable} divider={chatsHome ? undefined : (replies.get(thread) || []).length} stick={stickThread} place={thread} humans={humansOn} flip={flipFeed} />
@@ -1046,6 +1049,9 @@ export function App() {
           className={"absolute right-4 bottom-[calc(18px+env(safe-area-inset-bottom))] z-[1400] flex items-center gap-1.5 h-14 pl-4 pr-5 rounded-full border-0 bg-acc text-white font-mono font-bold text-[15px] shadow-[0_4px_14px_#18100a40] cursor-pointer active:scale-95 transition-transform"}>
           <span className="text-2xl leading-none">＋</span>New chat</button>
         : composer)}
+      {sessions && solo && <SessionSheet wolt={sessions.wolt} current={sessions.current} terminal={sessions.terminal} onClose={() => setSessions(null)}
+        onNew={() => { const t = thread; setSessions(null); if (t) sayIn(t, "/new"); }}
+        onPick={(name) => { const t = thread; setSessions(null); if (name !== sessions.current && t) sayIn(t, `/talk ${name}`); }} />}
       {starting && solo && <ToSheet ctx={ctx} wolts={state.members.wolts} working={state.working || {}} status={state.status} only={only || undefined}
         hasChat={(w) => chatsByWolt(roots, replies, state, seen).some((c) => c.wolt === w)}
         onOpen={(w) => { const dm = chatsByWolt(roots, replies, state, seen).find((c) => c.wolt === w); setStarting(false); setOnly(""); if (dm) open(dm.id); }} onStart={startChat} onClose={() => { setStarting(false); setOnly(""); }} />}

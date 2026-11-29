@@ -1,7 +1,7 @@
 // Someone's card, opened from the strip: who they are, what they're up to right now, and the chats they're in.
 // For a wolt: who keeps it and where it's gnawing. For a person: their wolts. Tap a chat to go there.
 import { useEffect, useRef, useState } from "react";
-import { Crown, Pause, Play, Shirt, SquareTerminal, X } from "lucide-react";
+import { Crown, Pause, Play, Plus, Shirt, SquareTerminal, X } from "lucide-react";
 import { crown, setWolt } from "./Agents";
 import { HatGrid, putFace, putLook } from "./HatShop";
 import { mix, woltColor, woltFace } from "./Message";
@@ -171,7 +171,7 @@ export function Profile({ who, state, person, msgs, onOpen, onPick, onClose, onS
 
 // a lodge phone: the wolt's live sessions on your lodge, newest first. Tap one to talk to it; ▸_ opens its terminal.
 type Session = { name: string; title: string; summary: string; at: number; terminal: string };
-function Sessions({ wolt, pick }: { wolt: string; pick: (name: string) => void }) {
+function Sessions({ wolt, pick, current }: { wolt: string; pick: (name: string) => void; current?: string }) {
   const [list, setList] = useState<Session[] | null>(null), [err, setErr] = useState(false);
   useEffect(() => {
     let on = true;
@@ -186,11 +186,41 @@ function Sessions({ wolt, pick }: { wolt: string; pick: (name: string) => void }
       : !list.length ? <p className="text-[13px] text-dim">No live session. Say something in its chat to start one.</p>
       : list.map((s) => <div key={s.name} className="flex items-center gap-2 py-2 border-t border-line">
         <button type="button" onClick={() => pick(s.name)} className="flex-1 min-w-0 p-0 border-0 bg-transparent text-left cursor-pointer active:opacity-60">
-          <span className="flex items-baseline gap-2"><b className="truncate text-[14.5px]">{s.title || s.name}</b><small className="ml-auto flex-none text-dim text-[12px]">{since(s.at)}</small></span>
+          <span className="flex items-baseline gap-2">{s.name === current && <span className="flex-none text-[10.5px] font-mono font-semibold text-white bg-acc rounded px-1">NOW</span>}<b className="truncate text-[14.5px]">{s.title || s.name}</b><small className="ml-auto flex-none text-dim text-[12px]">{since(s.at)}</small></span>
           <span className="block truncate text-[12.5px] text-dim">{s.summary || s.name}</span>
         </button>
         {s.terminal && <a href={s.terminal} target="_blank" rel="noopener noreferrer" aria-label={`${s.name}: terminal`}
           className="flex-none w-9 h-9 grid place-items-center rounded-lg border border-line bg-white text-acc no-underline"><SquareTerminal size={17} /></a>}
       </div>)}
+  </div>;
+}
+
+// a lodge phone: tap the session line under a chat's title. Who this chat talks to now, its terminal, a fresh
+// session, and the wolt's other live sessions (tap one to talk to it instead)
+export function SessionSheet({ wolt, current, terminal, onPick, onNew, onClose }: {
+  wolt: string; current: string; terminal?: string; onPick: (name: string) => void; onNew: () => void; onClose: () => void;
+}) {
+  return <div className="absolute inset-0 z-[1650]">
+    <div onClick={onClose} className="absolute inset-0 bg-[#18100a55] animate-[fadein_.15s_ease-out]" />
+    <div role="dialog" aria-label="Sessions" className="absolute inset-x-0 bottom-0 max-h-[85%] max-w-[640px] mx-auto flex flex-col bg-paper rounded-t-[18px] shadow-[0_-6px_24px_#18100a33] animate-[rise_.22s_cubic-bezier(.2,.8,.2,1)]">
+      <div className="flex-none px-4 pt-2">
+        <div className="w-10 h-[5px] rounded-full bg-line mx-auto mb-1" />
+        <div className="flex items-center">
+          <b className="flex-1 font-mono text-[13px] text-dim tracking-wide">{wolt.toUpperCase()} · SESSIONS</b>
+          <button type="button" aria-label="Close" onClick={onClose} className="w-9 h-9 grid place-items-center border-0 bg-transparent text-dim cursor-pointer"><X size={18} /></button>
+        </div>
+      </div>
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-[calc(16px+env(safe-area-inset-bottom))]">
+        <div className="rounded-xl border border-line bg-white px-3 py-2.5">
+          <div className="text-[12px] text-dim">This chat talks to</div>
+          <div className="flex items-center gap-2">
+            <b className="flex-1 min-w-0 truncate font-mono text-[14.5px]">{current || "the lodge's pick"}</b>
+            {terminal && <a href={terminal} target="_blank" rel="noopener noreferrer" className="flex-none inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-line bg-paper text-acc text-[13px] font-semibold no-underline"><SquareTerminal size={16} />Terminal</a>}
+          </div>
+        </div>
+        <button type="button" onClick={onNew} className="mt-2 w-full h-11 inline-flex items-center justify-center gap-2 rounded-xl border-0 bg-acc text-white font-semibold text-[14.5px] cursor-pointer active:opacity-80"><Plus size={18} />New session</button>
+        <Sessions wolt={wolt} pick={onPick} current={current} />
+      </div>
+    </div>
   </div>;
 }
