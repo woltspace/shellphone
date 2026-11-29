@@ -145,8 +145,18 @@ function Activity({ m, ctx }: { m: Msg; ctx: Ctx }) {
   </div>;
 }
 
+// a lodge phone: the lodge's own word that this chat now talks to another session. Not the wolt speaking: a divider,
+// so everything under it reads as that session's
+function SessionNote({ m }: { m: Msg }) {
+  const ses = m.meta?.session || "", short = m.wolt ? ses.replace(`${m.wolt}-`, "").replace(/-[0-9a-f]{6}$/, "") : ses;
+  return <div className="flex items-center gap-2 px-4 mt-3 mb-1 font-mono text-[11px] text-dim" id={m.id} title={m.text}>
+    <span className="flex-1 border-t border-line" /><span className="flex-none truncate max-w-[75%]">{m.meta?.note === "new" ? "new session · " : ""}{m.meta?.note === "pick" ? "the lodge's pick" : short || "the lodge's pick"} · {time(m.at)}</span><span className="flex-1 border-t border-line" />
+  </div>;
+}
+
 export function Message({ m, ctx, firstOfRun, footer, wallpaper }: { m: Msg; ctx: Ctx; firstOfRun: boolean; footer?: ReactNode; wallpaper?: CSSProperties }) {
   if (m.kind === "activity" && m.activity) return <Activity m={m} ctx={ctx} />;
+  if (m.kind === "wolt" && m.meta?.note) return <SessionNote m={m} />;
   const human = m.kind === "human", mine = human && m.email === ctx.me;
   const owner = human ? m.email : m.owner, who = ctx.person(owner);
   const name = human ? who.name : `${m.wolt} · ${owner === ctx.me ? "yours" : who.name + "'s"}`;

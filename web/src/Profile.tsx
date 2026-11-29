@@ -178,6 +178,7 @@ function Sessions({ wolt, pick, current }: { wolt: string; pick: (name: string) 
     fetch(`/api/sessions?wolt=${encodeURIComponent(wolt)}`).then((r) => r.ok ? r.json() : Promise.reject()).then((d) => { if (on) setList(d.sessions || []); }).catch(() => { if (on) setErr(true); });
     return () => { on = false; };
   }, [wolt]);
+  const short = (n: string) => n.replace(`${wolt}-`, "").replace(/-[0-9a-f]{6}$/, "");  // softie-fuzzy-dam-f56420: fuzzy-dam
   const since = (t: number) => { const s = Date.now() / 1000 - t; return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`; };
   return <div className="mt-3">
     <div className="mb-1 font-mono font-semibold text-[10.5px] tracking-[.08em] uppercase text-dim">Sessions{list ? ` · ${list.length}` : ""}</div>
@@ -186,8 +187,8 @@ function Sessions({ wolt, pick, current }: { wolt: string; pick: (name: string) 
       : !list.length ? <p className="text-[13px] text-dim">No live session. Say something in its chat to start one.</p>
       : list.map((s) => <div key={s.name} className="flex items-center gap-2 py-2 border-t border-line">
         <button type="button" onClick={() => pick(s.name)} className="flex-1 min-w-0 p-0 border-0 bg-transparent text-left cursor-pointer active:opacity-60">
-          <span className="flex items-baseline gap-2">{s.name === current && <span className="flex-none text-[10.5px] font-mono font-semibold text-white bg-acc rounded px-1">NOW</span>}<b className="truncate text-[14.5px]">{s.title || s.name}</b><small className="ml-auto flex-none text-dim text-[12px]">{since(s.at)}</small></span>
-          <span className="block truncate text-[12.5px] text-dim">{s.summary || s.name}</span>
+          <span className="flex items-baseline gap-2"><b className="truncate font-mono text-[14.5px] text-acc">{short(s.name)}</b>{s.name === current && <span className="flex-none text-[10.5px] font-mono font-semibold text-white bg-acc rounded px-1">NOW</span>}<small className="ml-auto flex-none text-dim text-[12px]">{since(s.at)}</small></span>
+          <span className="block truncate text-[12.5px] text-dim">{s.title || s.summary || ""}</span>
         </button>
         {s.terminal && <a href={s.terminal} target="_blank" rel="noopener noreferrer" aria-label={`${s.name}: terminal`}
           className="flex-none w-9 h-9 grid place-items-center rounded-lg border border-line bg-white text-acc no-underline"><SquareTerminal size={17} /></a>}
@@ -214,7 +215,7 @@ export function SessionSheet({ wolt, current, terminal, onPick, onNew, onClose }
         <div className="rounded-xl border border-line bg-white px-3 py-2.5">
           <div className="text-[12px] text-dim">This chat talks to</div>
           <div className="flex items-center gap-2">
-            <b className="flex-1 min-w-0 truncate font-mono text-[14.5px]">{current || "the lodge's pick"}</b>
+            <b className="flex-1 min-w-0 truncate font-mono text-[14.5px] text-acc" title={current}>{current ? current.replace(`${wolt}-`, "").replace(/-[0-9a-f]{6}$/, "") : "the lodge's pick"}</b>
             {terminal && <a href={terminal} target="_blank" rel="noopener noreferrer" className="flex-none inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-line bg-paper text-acc text-[13px] font-semibold no-underline"><SquareTerminal size={16} />Terminal</a>}
           </div>
         </div>

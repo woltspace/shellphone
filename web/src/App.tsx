@@ -317,7 +317,7 @@ function Feed({ list, ctx, working, away, replies, seen, open, divider, stick, p
       const who = m.kind === "human" ? m.email! : "wolt:" + m.wolt, newDay = day !== lastDay;
       const thread = replies?.get(m.id) || [];
       const run = newDay || who !== lastWho;
-      lastDay = day; lastWho = thread.length ? "" : who;  // a thread breaks the run, so the next bubble shows its name
+      lastDay = day; lastWho = thread.length || m.meta?.note ? "" : who;  // a thread, or a session divider, breaks the run: the next bubble shows its name
       return { m, node: <div key={m.cid || m.id} data-mid={m.id}>
         {newDay && <div className="text-center my-3"><span className="font-mono text-[11px] uppercase text-dim bg-panel border border-line rounded-lg px-2.5 py-1">{day}</span></div>}
         {/* like Slack: tap a message to open its thread (links, players, pictures and a voice note's words keep their own tap) */}

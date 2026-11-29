@@ -202,7 +202,7 @@ async def talk(wolt: str, args: list[str]) -> None:
     if not name:
         s.pop("talk", None)
         save()
-        await post(wolt, "This chat talks to whichever session the lodge picks again.", meta={"via": "lodge phone"})
+        await post(wolt, "This chat talks to whichever session the lodge picks again.", meta={"via": "lodge phone", "note": "pick"})
         return
     if not SESSION.fullmatch("session=" + name) or wolt_of(name) != wolt or name == wolt:
         await post(wolt, f"{name[:80]} isn't one of {wolt}'s sessions.", meta={"via": "lodge phone"})
@@ -211,7 +211,7 @@ async def talk(wolt: str, args: list[str]) -> None:
     base = await asyncio.to_thread(tunnel)
     s["terminal"] = f"{base}/tui?session={urllib.parse.quote(name)}" if base else ""
     save()
-    await post(wolt, f"This chat now talks to {name}.", meta={"via": "lodge phone", "session": name})
+    await post(wolt, f"This chat now talks to {name}.", meta={"via": "lodge phone", "session": name, "note": "talk"})
 
 
 async def poll(wolt: str) -> None:
@@ -319,7 +319,9 @@ async def on_say(frame: dict) -> None:
     STATE.setdefault(wolt, {})["choices"] = actions
     text = quiet(wolt, text) if not actions else text
     if text:
-        await post(wolt, text, meta={"via": "lodge reply"})
+        # the lodge saying which session this chat talks to now: the phone shows it as a divider, not as the wolt
+        note = "new" if text.startswith("New session: ") else "switch" if text.startswith("Now talking to ") else ""
+        await post(wolt, text, meta={"via": "lodge reply", **({"note": note} if note else {})})
 
 
 def wolt_of_event(event_id: str) -> str:

@@ -179,6 +179,7 @@ class ConnectorTest(unittest.TestCase):
         self.assertEqual(self.room.posts, [])
         self.run_(self.sc.on_say({"route": {"chat_id": "softie"}, "reply": wire.reply_to_wire(Reply("🪵 sent to softie-c-d-def456\nhttps://lodge.example/tui?session=softie-c-d-def456"))}))
         self.assertEqual([p[1]["text"] for p in self.room.posts], ["Now talking to softie-c-d-def456"])
+        self.assertEqual(self.room.posts[-1][1]["meta"]["note"], "switch")
 
     def test_strangers_wolts_and_unheard_are_ignored(self):
         self.run_(self.sc.poll("softie"))
@@ -247,10 +248,13 @@ class ConnectorTest(unittest.TestCase):
         say("active wolt set to softie. next message starts a session.")
         say("🪵 new session for softie\nhttps://lodge.example/tui?session=softie-burly-hollow-efccf9")
         self.assertEqual([p[1]["text"] for p in self.room.posts], ["New session: softie-burly-hollow-efccf9"])
+        self.assertEqual(self.room.posts[-1][1]["meta"]["note"], "new")  # the phone shows it as a divider
+        self.assertEqual(self.room.posts[-1][1]["meta"]["session"], "softie-burly-hollow-efccf9")
         say("hello")
         self.assertEqual(self.room.posts[-1][1]["terminal"], "https://lodge.example/tui?session=softie-burly-hollow-efccf9")
         self.assertEqual(self.room.posts[-1][1]["meta"]["session"], "softie-burly-hollow-efccf9")
         self.assertEqual(self.room.posts[-1][1]["text"], "hello")
+        self.assertNotIn("note", self.room.posts[-1][1]["meta"])  # an ordinary reply stays a message
 
     def test_the_route_names_the_wolt_not_the_text(self):
         """A wolt can write any footer into its own text: the lodge's route decides whose chat it is."""
