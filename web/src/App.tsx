@@ -4,7 +4,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState }
 import { Composer } from "./Composer";
 import { Listening, type Recording } from "./Listening";
 import { Message, type Ctx, woltFace, roomWolts } from "./Message";
-import { say, send, sendWithProgress, useRoom, type Msg } from "./room";
+import { iosApp, say, send, sendWithProgress, useRoom, type Msg } from "./room";
 import { drop, keep, waiting, type Outgoing } from "./outbox";
 import { LORE, woltAvatar } from "./sprites";
 import { wear, worn } from "./hats";
@@ -589,11 +589,11 @@ function NameFirst({ done }: { done: () => void }) {
 
 export function App() {
   useFit();
-  const { state, msgs, setMsgs, error, setError, person, after, link: line } = useRoom();
+  const { state, msgs, setMsgs, error, setError, person, after, link: line, refresh } = useRoom();
   wear(state.looks, state.faces);  // every face drawn below wears its hat
   roomWolts.splice(0, roomWolts.length, ...state.members.wolts);  // and each wolt's face is in its own colour
   useMemo(() => nameChats(state.names), [JSON.stringify(state.names || {})]);  // only when the room's names change, so a rename shows before the room confirms it
-  const firstState = useRef(state), loading = state === firstState.current;  // nothing from the room yet
+  const firstState = useRef(state), loading = state === firstState.current && !state.cached;  // nothing from the room yet
   const [naming, setNaming] = useState(needsName);  // an invite link: who are you, first
   const [link, setLink] = useState<PipeState>("open");  // through the relay: is the room's computer there?
   useEffect(() => (relayRoom ? onRelayState(setLink) : undefined), []);
@@ -773,6 +773,7 @@ export function App() {
     const inChat = (history.state as { shpChat?: number } | null)?.shpChat;
     // opening a chat is a step in the browser's history, so the phone's own back swipe (or back button) comes back to
     // the list instead of leaving the shell; a chat open since loading gets the list put under it first
+    if (iosApp) { if (location.hash !== want) history.replaceState(null, "", base + want); return; }  // see iosApp: no steps to swipe back through
     if (thread && !inChat) { history.replaceState(null, "", base); history.pushState({ shpChat: 1 }, "", base + want); }
     else if (!thread && inChat) history.back();
     else if (location.hash !== want) history.replaceState(history.state, "", base + want);
@@ -875,11 +876,25 @@ export function App() {
     const o = outgoing.current.get(cid); if (!o || !msgsNow.current.some((x) => x.id === cid)) return;
     if ("blob" in o) { if (o.owner === state.me) sendVoice(o); } else sendTyped(o);
   }
+  // shown at once, from the phone's own copies, with how far the upload has got; the room's copy takes its place when it lands
   async function files(list: File[], text: string) {
-    const t = thread || undefined;
+    const t = thread || undefined, cid = "f" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const local = list.map((f) => ({ name: f.name, type: (f.name.match(/\.([a-z0-9]{1,8})$/i)?.[1] || f.type.split("/")[1] || "").toLowerCase(), size: f.size, url: URL.createObjectURL(f) }));  // its type as the room says it: the extension
+    stick();
+    setMsgs((m) => [...m, { id: cid, cid, n: after.current + 0.9, at: Date.now() / 1000, kind: "human", email: state.me, text, files: local, pending: true, progress: "sending", thread: t }]);
     // all of them in one message, one after another in the body; their sizes tell the room where each ends
     const q = list.map((f) => `name=${encodeURIComponent(f.name)}&size=${f.size}`).join("&");
-    report(await say(`/api/files?${q}&text=${encodeURIComponent(text)}${where(t)}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: new Blob(list) }));
+    const r = await sendWithProgress(`/api/files?${q}&cid=${cid}&text=${encodeURIComponent(text)}${where(t)}`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: new Blob(list) },
+      (part) => shown(cid, { progress: part < 1 ? `sending ${Math.round(part * 100)}%` : "almost there" }));
+    const real = r?.ok ? ((await r.json().catch(() => null)) as Msg | null) : null;
+    if (real?.id) {
+      for (const f of real.files || []) if (!/^(\/|https?:)/.test(f.url)) f.url = "/" + f.url;
+      setMsgs((m) => (m.some((x) => x.id === real.id) ? m.filter((x) => x.id !== cid) : m.map((x) => (x.id === cid ? real : x))).sort((a, b) => a.n - b.n));
+    } else {
+      setMsgs((m) => m.filter((x) => x.id !== cid));
+      report(r ? ((await r.json().catch(() => ({}))) as { error?: string }).error || `That didn't send (${r.status}).` : "Can't reach the room.");
+    }
+    setTimeout(() => local.forEach((f) => URL.revokeObjectURL(f.url)), 60000);  // the room's copy has loaded by then
   }
   function mic() {
     if (!navigator.mediaDevices || !window.MediaRecorder) return setError("This browser can't record here.");
@@ -1025,7 +1040,7 @@ export function App() {
       {/* on a phone the chat list stays underneath an open chat, so swiping the chat away shows where you're going */}
       {oneUI && !roomy ? <>
         <div className="flex-1 min-w-0 flex" aria-hidden={thread ? true : undefined} inert={!!thread}>
-          <Sidebar full home={homeView} onInvite={() => setInviting(true)} state={state} ctx={ctx} roots={roots} replies={replies} seen={seen} current={thread} title={state.title || "shell"} menu={menu}
+          <Sidebar full home={homeView} onRefresh={refresh} onInvite={() => setInviting(true)} state={state} ctx={ctx} roots={roots} replies={replies} seen={seen} current={thread} title={state.title || "shell"} menu={menu}
             onMenu={() => setMenu(!menu)} onOpen={open} onNew={() => setStarting(true)} onPick={setWho} onAgent={() => setAdding(true)} /></div>
         {thread && <div ref={swipe.el} {...swipe.handlers} className="absolute inset-0 z-[20] min-w-0 flex bg-paper"><div className="flex-1 min-w-0 relative">{chatSheet(true)}
         {phoneSide && <div ref={sideSwipe.el} {...sideSwipe.handlers} onTouchStart={(e) => { e.stopPropagation(); sideSwipe.handlers.onTouchStart(e); }} className="absolute inset-0 z-[1590] flex flex-col bg-paper animate-[fadein_.15s_ease-out]">
@@ -1063,12 +1078,12 @@ export function App() {
         return <Tray wolt={w} current={ses} onClose={() => setTray(false)} acts={{
           onNew: go(() => sayIn(t, "/new")),
           onSessions: go(() => setSessions({ wolt: w, current: ses, terminal: term })),
-          onStop: ses ? go(() => sayIn(t, `/kill ${ses}`)) : undefined,
           onApps: go(() => setAppsOpen(true)),
+          // the lodge's own pages open in the browser for now: inside the phone they'd need the lodge's login too (AppPanel waits for that)
+          onTerminal: term ? go(() => { window.open(term, "_blank", "noopener"); }) : undefined,
           onBoard: state.status?.[w] ? go(() => openBoard(w)) : undefined,
-          onHelp: go(() => sayIn(t, "/help")),
         }} />; })()}
-      {appsOpen && solo && <AppsSheet onClose={() => setAppsOpen(false)} onOpen={(a) => { setAppsOpen(false); setApp(a); }} />}
+      {appsOpen && solo && <AppsSheet onClose={() => setAppsOpen(false)} onOpen={(a) => { setAppsOpen(false); window.open(a.url, "_blank", "noopener"); }} />}
       {app && solo && <AppPanel app={app} onClose={() => setApp(null)} />}
       {starting && solo && <ToSheet ctx={ctx} wolts={state.members.wolts} working={state.working || {}} status={state.status} only={only || undefined}
         hasChat={(w) => chatsByWolt(roots, replies, state, seen).some((c) => c.wolt === w)}

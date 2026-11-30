@@ -130,10 +130,13 @@ export function Composer({ draft, wolts, people = [], working = {}, host, me, on
         </div>))}</div>}
       {/* the buttons stay at the bottom of the box as it grows, where the thumb is */}
       <div className="flex items-end gap-2">
-        {onTray && <button type="button" aria-label="Tray" onClick={() => { box.current?.blur(); onTray(); }} className="flex-none w-9 h-[46px] -mr-2 grid place-items-center border-0 bg-transparent cursor-pointer">
-          <Zap size={23} className="text-acc" /></button>}
-        <button type="button" aria-label={soon ? "Close" : "Attach"} onClick={() => relayRoom ? comingSoon() : pick.current?.click()} className="flex-none w-9 h-[46px] grid place-items-center border-0 bg-transparent cursor-pointer">
-          {soon ? <X size={23} className="text-acc" /> : <Paperclip size={23} className="text-acc" />}
+        {/* a lodge phone: the tray is the button that asks to be tapped (a filled one, like Telegram's Menu); the paperclip sits beside it as a round chip */}
+        {onTray && <button type="button" aria-label="Tray" onClick={() => { box.current?.blur(); onTray(); }}
+          className="flex-none w-[42px] h-[42px] mb-0.5 rounded-full bg-acc grid place-items-center border-0 cursor-pointer shadow-[0_2px_6px_#c4531e55,inset_0_1px_0_#ffffff40] active:scale-90 transition-transform">
+          <Zap size={21} className="text-white" fill="currentColor" /></button>}
+        <button type="button" aria-label={soon ? "Close" : "Attach"} onClick={() => relayRoom ? comingSoon() : pick.current?.click()}
+          className={onTray ? "flex-none w-[42px] h-[42px] mb-0.5 rounded-full bg-paper border border-line grid place-items-center cursor-pointer active:scale-90 transition-transform" : "flex-none w-9 h-[46px] grid place-items-center border-0 bg-transparent cursor-pointer"}>
+          {soon ? <X size={onTray ? 20 : 23} className="text-acc" /> : <Paperclip size={onTray ? 20 : 23} className={onTray ? "text-ink" : "text-acc"} />}
         </button>
         <input ref={pick} type="file" multiple hidden onChange={(e) => { const f = [...(e.target.files || [])]; e.target.value = ""; if (f.length) attach(f); }} />
         {/* the words are drawn by the layer underneath, so an @name shows in the room's colour as you type, like in a sent message;

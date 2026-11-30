@@ -1,7 +1,7 @@
 // A lodge phone's ⚡ tray: everything you can do with this chat's wolt, as tiles, so nothing has to be typed.
 // Tiles open sheets and panels on the phone; the / commands still work while they're familiar.
 import { useEffect, useState, type ReactNode } from "react";
-import { ChevronLeft, CircleHelp, ExternalLink, LayoutGrid, ListTodo, MessagesSquare, Plus, Square, X } from "lucide-react";
+import { ChevronLeft, ExternalLink, LayoutGrid, ListTodo, MessagesSquare, Plus, SquareTerminal, X } from "lucide-react";
 
 const sheet = "absolute inset-x-0 bottom-0 max-h-[85%] max-w-[640px] mx-auto flex flex-col bg-paper rounded-t-[18px] shadow-[0_-6px_24px_#18100a33] animate-[rise_.22s_cubic-bezier(.2,.8,.2,1)]";
 
@@ -21,33 +21,24 @@ function Sheet({ label, title, onClose, children }: { label: string; title: stri
   </div>;
 }
 
-export type TrayActs = { onNew: () => void; onSessions: () => void; onStop?: () => void; onApps: () => void; onBoard?: () => void; onHelp: () => void };
+export type TrayActs = { onNew: () => void; onSessions: () => void; onApps: () => void; onBoard?: () => void; onTerminal?: () => void };
 
 export function Tray({ wolt, current, acts, onClose }: { wolt: string; current: string; acts: TrayActs; onClose: () => void }) {
-  const [stopping, setStopping] = useState(false);
   const short = current.replace(`${wolt}-`, "").replace(/-[0-9a-f]{6}$/, "");
-  const tiles: { id: string; icon: ReactNode; label: string; run?: () => void; warn?: boolean }[] = [
+  const tiles: { id: string; icon: ReactNode; label: string; run?: () => void }[] = [
     { id: "new", icon: <Plus size={24} />, label: "New", run: acts.onNew },
     { id: "sessions", icon: <MessagesSquare size={24} />, label: "Sessions", run: acts.onSessions },
-    { id: "stop", icon: <Square size={21} />, label: "Stop this", run: acts.onStop && (() => setStopping(true)), warn: true },
+    { id: "terminal", icon: <SquareTerminal size={24} />, label: "Terminal", run: acts.onTerminal },
     { id: "apps", icon: <LayoutGrid size={24} />, label: "Apps", run: acts.onApps },
     { id: "board", icon: <ListTodo size={24} />, label: "Board", run: acts.onBoard },
-    { id: "help", icon: <CircleHelp size={24} />, label: "Help", run: acts.onHelp },
   ];
   return <Sheet label="Tray" title={`${wolt.toUpperCase()}${short ? " · " + short : ""}`} onClose={onClose}>
-    {stopping ? <div className="rounded-xl border border-acc bg-white p-3 mt-1">
-      <div className="text-[15px]">Stop <b className="font-mono text-acc">{short}</b>?</div>
-      <div className="text-[13px] text-dim mt-0.5">The session ends. Your next message here starts a new one.</div>
-      <div className="flex gap-2 mt-3">
-        <button type="button" onClick={() => setStopping(false)} className="flex-1 h-11 rounded-xl border border-line bg-paper text-ink font-semibold text-[14.5px] cursor-pointer">Keep it</button>
-        <button type="button" onClick={acts.onStop} className="flex-1 h-11 rounded-xl border-0 bg-acc text-white font-semibold text-[14.5px] cursor-pointer active:opacity-80">Stop</button>
-      </div>
-    </div> : <div className="grid grid-cols-3 gap-2.5 mt-1">
+    <div className="grid grid-cols-5 gap-1.5 mt-1">
       {tiles.map((t) => <button key={t.id} type="button" disabled={!t.run} onClick={t.run}
-        className={`flex flex-col items-center justify-center gap-1.5 h-[84px] rounded-2xl border border-line bg-white cursor-pointer active:scale-95 transition-transform disabled:opacity-35 disabled:cursor-default ${t.warn ? "text-acc" : "text-ink"}`}>
-        <span className={t.warn ? "text-acc" : "text-acc"}>{t.icon}</span><span className="text-[13px] font-semibold">{t.label}</span>
+        className="flex flex-col items-center justify-center gap-1.5 h-[80px] rounded-2xl border border-line bg-white text-ink cursor-pointer active:scale-95 transition-transform disabled:opacity-35 disabled:cursor-default">
+        <span className="text-acc">{t.icon}</span><span className="text-[11.5px] font-semibold">{t.label}</span>
       </button>)}
-    </div>}
+    </div>
     <p className="mt-3 mb-0 text-center text-[12px] text-dim">Typing <b className="font-mono">/</b> still works too.</p>
   </Sheet>;
 }

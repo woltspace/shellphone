@@ -7,6 +7,7 @@ import { Download, Loader2, Share, X } from "lucide-react";
 import { canShareFiles, load, save, share } from "./sharefile.js";
 import type { FileInfo } from "./room";
 import { parseCsv } from "./csv.js";
+import { iosApp } from "./room";
 
 const Pdf = lazy(() => import("./Pdf"));
 const TEXT = /^(txt|md|markdown|py|js|mjs|ts|tsx|jsx|json|ya?ml|toml|ini|cfg|sh|zsh|bash|css|html?|xml|sql|rs|go|java|c|h|cpp|rb|log|diff|patch|csv|tsv)$/i;
@@ -28,6 +29,7 @@ export function FileView({ f, onClose }: { f: FileInfo; onClose: () => void }) {
   // the viewer is a step in the browser's history, like a chat: Back (or the phone's back swipe) closes it and keeps the chat
   const close = () => { if ((history.state as { shpFile?: number } | null)?.shpFile) history.back(); else onClose(); };
   useEffect(() => {
+    if (iosApp) return;  // the iPhone's home-screen app: no history step (see iosApp in room.ts); ✕ closes it
     history.pushState({ ...(history.state || {}), shpFile: 1 }, "", location.href);
     const back = () => onClose();
     addEventListener("popstate", back); return () => removeEventListener("popstate", back);

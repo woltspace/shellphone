@@ -676,8 +676,10 @@ def data_uri(name):
 
 def page_html():
     """The page with its icon inside it. Phones fetch home-screen icons without your login, and behind Cloudflare
-    that fetch gets the login page instead, so the icon travels in the page itself."""
-    return (HERE / "dist" / "index.html").read_text().replace('href="/icon-180.png?v=conch"', f'href="{data_uri("icon-180.png")}"').encode()
+    that fetch gets the login page instead, so the icon travels in the page itself. So does the loading screen's picture:
+    it shows the moment the page does, with no second trip to the room first."""
+    return (HERE / "dist" / "index.html").read_text().replace('href="/icon-180.png?v=conch"', f'href="{data_uri("icon-180.png")}"') \
+        .replace('src="/icon-512.png"', f'src="{data_uri("icon-512.png")}"').encode()
 
 
 def app_manifest(key=None):
@@ -1957,8 +1959,9 @@ def for_person(req, email):
             return reply(200, append(kind="human", email=email, text=text or "(nothing heard)", audio=f.name, **extra, **where))
     if path == "/api/files":  # pictures, videos or files (up to 10, one message), with the words typed alongside
         where = thread_of(q.get("thread", [""])[0])
+        cid = q.get("cid", [""])[0][:40]  # the page's own name for it, so its copy shown while sending gives way to this one
         return reply(200, append(kind="human", email=email, text=q.get("text", [""])[0].strip()[:8000],
-                                 files=save_uploads(q, req.read(UPLOAD_LIMIT * min(10, len(q.get("name", [""]))))), **where))
+                                 files=save_uploads(q, req.read(UPLOAD_LIMIT * min(10, len(q.get("name", [""]))))), **({"cid": cid} if cid else {}), **where))
     return reply(404, {"error": "not found"})
 
 
