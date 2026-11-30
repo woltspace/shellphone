@@ -139,27 +139,38 @@ class ConnectorTest(unittest.TestCase):
         self.assertTrue(all(r == {"chat_id": "softie"} for _, r, _, _ in self.client.events))
         self.assertEqual(self.sc.STATE["softie"]["thread"], "h1")
 
-    def test_talk_pins_the_chat_to_one_session(self):
+    def test_a_picked_session_is_asked_of_the_lodge_and_never_pinned(self):
         self.run_(self.sc.poll("softie"))
         self.room.say(kind="human", email="owner@example.com", text="/talk softie-snug-hollow-6c721e")
         self.room.say(kind="human", email="owner@example.com", text="hi same session")
         self.room.say(kind="human", email="owner@example.com", text="/talk UXwolt-a-b-abc123")
+        self.room.say(kind="human", email="owner@example.com", text="/talk")
         self.run_(self.sc.poll("softie"))
+        picks = [b for k, _, _, b in self.client.events if k == "selection"]
+        self.assertEqual(picks, [{"action": "stalk:softie-snug-hollow-6c721e"}])  # the lodge's /sessions 💬 choice
         msg = [b for k, _, _, b in self.client.events if k == "message"][-1]
-        self.assertEqual(msg["text"], "hi same session")
-        self.assertIn("\nsession=softie-snug-hollow-6c721e", msg["reply_to"]["text"])
-        self.assertTrue(msg["reply_to"]["from_bot"])
+        self.assertEqual(msg, {"text": "hi same session"})  # no pin, no forged reply footer: the lodge decides
+        self.assertNotIn("talk", self.sc.STATE["softie"])
         self.assertIn("isn't one of softie's sessions", self.room.posts[-1][1]["text"])  # another wolt's session: refused
-        self.assertEqual(self.sc.STATE["softie"]["talk"], "softie-snug-hollow-6c721e")
+        self.assertEqual(self.client.events[-1][0:1] + (self.client.events[-1][3],), ("command", {"name": "sessions", "args": []}))
+        # the lodge's answer to the pick: remembered for Open terminal, shown as a divider
         self.sc.tunnel = lambda: "https://lodge.example"
-        self.run_(self.sc.talk("softie", ["softie-snug-hollow-6c721e"]))
-        self.assertEqual(self.room.posts[-1][1]["terminal"], "https://lodge.example/tui?session=softie-snug-hollow-6c721e")
+        answer = Reply("🪵 now talking to 🦝 softie (softie-snug-hollow-6c721e)\nyour next message goes there.")
+        self.run_(self.sc.on_edit({"event": "shellphone:softie:h3", "reply": wire.reply_to_wire(answer)}))
+        wolt, body = self.room.posts[-1]
+        self.assertEqual((wolt, body["text"], body["meta"]["note"]), ("softie", "Now talking to softie-snug-hollow-6c721e", "switch"))
+        self.assertEqual(self.sc.STATE["softie"]["session"], "softie-snug-hollow-6c721e")
         self.run_(self.sc.on_send({"id": "s9", "route": {"chat_id": "softie"}, "method": "message", "text": "from my session, no footer"}))
         self.assertEqual(self.room.posts[-1][1]["terminal"], "https://lodge.example/tui?session=softie-snug-hollow-6c721e")
-        self.room.say(kind="human", email="owner@example.com", text="/talk")
-        self.room.say(kind="human", email="owner@example.com", text="free again")
-        self.run_(self.sc.poll("softie"))
-        self.assertNotIn("reply_to", [b for k, _, _, b in self.client.events if k == "message"][-1])
+
+    def test_a_conversation_that_could_not_wake_is_a_new_session_divider(self):
+        gone = Reply("🪵 softie-old-one-abc123 couldn't be woken — started a new conversation with softie\n"
+                     "https://lodge.example/tui?session=softie-new-one-def456")
+        self.run_(self.sc.on_say({"route": {"chat_id": "softie"}, "reply": wire.reply_to_wire(gone)}))
+        wolt, body = self.room.posts[-1]
+        self.assertEqual(body["text"], "New session: softie-new-one-def456 (the last one couldn't be woken)")
+        self.assertEqual(body["meta"]["note"], "new")
+        self.assertEqual(self.sc.STATE["softie"]["session"], "softie-new-one-def456")
 
     def test_a_chat_off_one_wolts_message_is_that_wolts_alone(self):
         self.run_(self.sc.poll("softie")); self.run_(self.sc.poll("UXwolt"))
@@ -219,11 +230,8 @@ class ConnectorTest(unittest.TestCase):
         self.room.say(kind="human", email="owner@example.com", text="/ new doesn't show up")
         self.run_(self.sc.poll("softie"))
         self.assertEqual(self.client.events[-1][0:1] + (self.client.events[-1][3],), ("command", {"name": "new", "args": []}))
-        # /new also ends a /talk pin: after it, the owner talks to the new session
-        self.sc.STATE["softie"]["talk"] = "softie-old-pin-abc123"
         self.room.say(kind="human", email="owner@example.com", text="/new")
         self.run_(self.sc.poll("softie"))
-        self.assertNotIn("talk", self.sc.STATE["softie"])
         self.room.say(kind="human", email="owner@example.com", text="hi new one")
         self.run_(self.sc.poll("softie"))
         self.assertEqual(self.client.events[-1][0], "message")

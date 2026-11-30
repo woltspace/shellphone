@@ -40,7 +40,9 @@ SESSION = re.compile(r"session=([A-Za-z0-9_.-]{1,128})")
 TAIL = re.compile(r"-[a-z]+-[a-z]+-[0-9a-f]{4,}$")  # {wolt}-{word}-{word}-{hex}
 # The lodge's Telegram-era lines: the room shows who and offers the terminal in a message's long-press menu instead.
 PICKED = re.compile(r"active wolt set to \S+\. next message starts a session\.")
-NEW_SESSION = re.compile(r"\S+ (?:new session for|sent to) (\S+)\n(\S+)")
+NEW_SESSION = re.compile(r"\S+ (?:new session for|sent to|\S+ couldn't be woken — started a new conversation with) (\S+)\n(\S+)")
+# The lodge moving this chat onto a session (a /sessions 💬 pick, a reply to a session's message).
+SWITCHED = re.compile(r"\S+ now talking to .*\((\S+)\)(?:\n.*)?", re.S)
 
 CLIENT = None
 ROOM = os.environ.get("SHELLPHONE_ROOM_URL", "").rstrip("/")
@@ -161,26 +163,21 @@ async def hand_in(wolt: str, m: dict) -> None:
     if text.isdigit() and 1 <= int(text) <= len(picked):  # an answer to the last numbered picker
         await CLIENT.event("selection", route, sender, {"action": picked[int(text) - 1]}, f"{NAME}:{wolt}:{m['id']}")
         return
-    if text.split()[:1] == ["/talk"]:  # this chat talks to one session of its wolt (Telegram: reply to its message)
-        await talk(wolt, text.split()[1:2])
+    if text.split()[:1] == ["/talk"]:  # a session picked on the wolt's card: the lodge moves the chat there
+        await talk(wolt, route, sender, m["id"], text.split()[1:2])
         return
     if text.startswith("/") and len(text) > 1:  # /sessions, /new, /wolt NAME ... as on Telegram
         name, *args = text[1:].split()
         if name.lower() == "new":  # this chat is this wolt: words after /new are not a wolt to switch to
             args = []
-            if s.pop("talk", None):  # and a fresh session means talking to it: a /talk pin to an older one goes
-                save()
         await CLIENT.event("command", route, sender, {"name": name.lower()[:32], "args": args[:wire.MAX_ARGS]},
                            f"{NAME}:{wolt}:{m['id']}")
         return
-    # the lodge sends a reply to a session's message to that session
-    reply_to = {"from_bot": True, "text": "\n\n---" + FOOTER + "\nsession=" + s["talk"]} if s.get("talk") else None
-    if m.get("files") and await hand_files(wolt, m, route, sender, text, reply_to):
+    # which session hears it is the lodge's choice for this chat: the phone never pins one
+    if m.get("files") and await hand_files(wolt, m, route, sender, text, None):
         return
     if text:
         body = {"text": text[:wire.MAX_TEXT]}
-        if reply_to:
-            body["reply_to"] = reply_to
         await CLIENT.event("message", route, sender, body, f"{NAME}:{wolt}:{m['id']}")
 
 
@@ -194,24 +191,17 @@ def tunnel() -> str:
         return ""
 
 
-async def talk(wolt: str, args: list[str]) -> None:
-    """/talk SESSION: this chat's messages go to that session of its wolt (one also on Telegram, say). /talk: back to
-    the lodge's choice."""
-    s = STATE.setdefault(wolt, {})
+async def talk(wolt: str, route: dict, sender: str, mid: str, args: list[str]) -> None:
+    """A session picked on the wolt's card: asked of the lodge as its /sessions 💬 choice, which moves this chat
+    there and says so. The phone keeps no pin of its own: the lodge alone decides which session hears the chat."""
     name = args[0] if args else ""
     if not name:
-        s.pop("talk", None)
-        save()
-        await post(wolt, "This chat talks to whichever session the lodge picks again.", meta={"via": "lodge phone", "note": "pick"})
+        await CLIENT.event("command", route, sender, {"name": "sessions", "args": []}, f"{NAME}:{wolt}:{mid}")
         return
     if not SESSION.fullmatch("session=" + name) or wolt_of(name) != wolt or name == wolt:
         await post(wolt, f"{name[:80]} isn't one of {wolt}'s sessions.", meta={"via": "lodge phone"})
         return
-    s["talk"], s["session"] = name, name
-    base = await asyncio.to_thread(tunnel)
-    s["terminal"] = f"{base}/tui?session={urllib.parse.quote(name)}" if base else ""
-    save()
-    await post(wolt, f"This chat now talks to {name}.", meta={"via": "lodge phone", "session": name, "note": "talk"})
+    await CLIENT.event("selection", route, sender, {"action": f"stalk:{name}"}, f"{NAME}:{wolt}:{mid}")
 
 
 async def poll(wolt: str) -> None:
@@ -306,8 +296,23 @@ def quiet(wolt: str, text: str) -> str:
         s["session"] = got.group(1) if got else ""
         if "new session for" in text:
             return f"New session: {s['session']}" if s["session"] else ""
+        if "couldn't be woken" in text:
+            return f"New session: {s['session']} (the last one couldn't be woken)" if s["session"] else ""
         return f"Now talking to {s['session']}" if before and s["session"] and s["session"] != before else ""
     return "" if PICKED.fullmatch(text.strip()) else text
+
+
+async def switched(wolt: str, text: str) -> str:
+    """The lodge moved this chat onto a session: remembered (for Open terminal), said as a divider."""
+    found = SWITCHED.fullmatch(text.strip())
+    if not found:
+        return ""
+    s = STATE.setdefault(wolt, {})
+    s["session"] = found.group(1)
+    base = await asyncio.to_thread(tunnel)
+    s["terminal"] = f"{base}/tui?session={urllib.parse.quote(s['session'])}" if base else ""
+    save()
+    return f"Now talking to {s['session']}"
 
 
 async def on_say(frame: dict) -> None:
@@ -317,7 +322,7 @@ async def on_say(frame: dict) -> None:
         return
     text, actions = render(wire.reply_from_wire(frame["reply"]))
     STATE.setdefault(wolt, {})["choices"] = actions
-    text = quiet(wolt, text) if not actions else text
+    text = (await switched(wolt, text) or quiet(wolt, text)) if not actions else text
     if text:
         # the lodge saying which session this chat talks to now: the phone shows it as a divider, not as the wolt
         note = "new" if text.startswith("New session: ") else "switch" if text.startswith("Now talking to ") else ""
@@ -338,7 +343,10 @@ async def on_edit(frame: dict) -> None:
         return
     text, actions = render(wire.reply_from_wire(frame["reply"]))
     STATE.setdefault(wolt, {})["choices"] = actions
-    if text:
+    divider = await switched(wolt, text) if not actions else ""
+    if divider:  # a 💬 pick: the phone shows the switch as a divider, like any session change
+        await post(wolt, divider, meta={"via": "lodge reply", "note": "switch"})
+    elif text:
         await post(wolt, text, meta={"via": "lodge (a pick's answer)"})
 
 

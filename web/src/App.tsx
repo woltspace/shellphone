@@ -899,8 +899,8 @@ export function App() {
     settle(o.cid, await send("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: o.text, cid: o.cid, ...(o.thread ? { thread: o.thread } : {}), ...(o.title ? { title: o.title } : {}), ...(o.who ? { who: o.who } : {}) }) }));
   }
 
-  // a lodge phone: a session picked on a wolt's card. Its chat with you is pinned to that session (/talk, which the
-  // lodge connector keeps), in the wolt's DM, or a new DM when there's none
+  // a lodge phone: a session picked on a wolt's card. The connector asks the lodge to move the wolt's chat there
+  // (its /sessions 💬 choice; nothing is pinned here), in the wolt's DM, or a new DM when there's none
   function talkTo(wolt: string, name: string) {
     const dm = chatsByWolt(roots, replies, state, seen).find((c) => c.wolt === wolt), text = `/talk ${name}`;
     if (!dm) { startChat(text, { [wolt]: true }, {}, ""); return; }
