@@ -13,6 +13,7 @@ import { Sidebar } from "./Sidebar";
 import { ChatSide } from "./ChatSide";
 import { LinkModal, roomInvite } from "./InviteModal";
 import { Profile, SessionSheet } from "./Profile";
+import { AppPanel, AppsSheet, Tray, type LodgeApp } from "./Tray";
 import { UPPER } from "./Sky";
 import { AddAgentSheet } from "./AddAgent";
 import { ThreadWho } from "./ThreadWho";
@@ -668,6 +669,7 @@ export function App() {
   // person or a wolt: it starts one, and the answers go under it. There is no lobby.
   const chatsHome = useChatsHome(), [lobby, setLobby] = useState(false), [starting, setStarting] = useState(false);
   const [sessions, setSessions] = useState<{ wolt: string; current: string; terminal?: string } | null>(null);  // a lodge phone: the session sheet
+  const [tray, setTray] = useState(false), [appsOpen, setAppsOpen] = useState(false), [app, setApp] = useState<LodgeApp | null>(null);  // a lodge phone: the ⚡ tray, its apps, an app open
   // the sky above the scene stays hidden until you pull down for it: the chats open scrolled just past it
   // (once per time the list appears, as soon as it's tall enough to scroll that far)
   const skyTucked = useRef(false);
@@ -935,7 +937,12 @@ export function App() {
     if (err) { if (was) named[t] = was; else delete named[t]; renamed((x) => x + 1); report(err); }
   }
   const me = state.members.wolts.find((w) => w.owner === state.me);
-  const composer = <Composer key={thread || "main"} draft={thread || "main"} wolts={state.members.wolts} people={state.members.people} working={state.working || {}} host={state.host} me={state.me} onText={text} onFiles={files} onMic={mic} lodge={!!state.layout} placeholder={thread ? (chatsHome ? "$ message this chat" : "$ reply in thread") : chatsHome && !lobby ? "$ start a new chat…" : undefined} />;
+  // a lodge phone: the open chat's wolt, the session it talks to now (the one its connector last named), its terminal
+  const chatNow = () => {
+    const list = root ? [root, ...(replies.get(thread) || [])] : [];
+    return { w: chatsByWolt(root ? [root] : [], replies, state, seen)[0]?.wolt || "", ses: list.filter((m) => m.meta?.session).at(-1)?.meta?.session || "", term: list.filter((m) => m.terminal).at(-1)?.terminal };
+  };
+  const composer = <Composer key={thread || "main"} draft={thread || "main"} wolts={state.members.wolts} people={state.members.people} working={state.working || {}} host={state.host} me={state.me} onText={text} onFiles={files} onMic={mic} lodge={!!state.layout} onTray={state.layout && thread ? () => setTray(true) : undefined} placeholder={thread ? (chatsHome ? "$ message this chat" : "$ reply in thread") : chatsHome && !lobby ? "$ start a new chat…" : undefined} />;
   // on the desk: the wolts of the open thread (or every wolt that isn't paused, in the main chat)
   const deskWolts = state.members.wolts.filter((w) => !w.paused && (!thread || !state.who || (state.main === w.wolt && state.who[thread]?.[w.wolt] !== "paused") || state.who[thread]?.[w.wolt] === "in"));
   // the chats on the left and the open chat docked beside them, on a computer screen (not beside the desk: that column is narrow)
@@ -947,12 +954,12 @@ export function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || viewing) return;  // the picture viewer closes itself
-      if (paging) setPaging(""); else if (sessions) setSessions(null); else if (who) setWho(""); else if (starting) setStarting(false); else if (adding) setAdding(false);
+      if (paging) setPaging(""); else if (app) setApp(null); else if (appsOpen) setAppsOpen(false); else if (tray) setTray(false); else if (sessions) setSessions(null); else if (who) setWho(""); else if (starting) setStarting(false); else if (adding) setAdding(false);
       else if (menu) setMenu(false); else if (listOpen) setListOpen(false); else if (phoneSide) setPhoneSide(false); else return;
       e.preventDefault();
     };
     addEventListener("keydown", key); return () => removeEventListener("keydown", key);
-  }, [viewing, paging, sessions, who, starting, adding, menu, listOpen, phoneSide]);
+  }, [viewing, paging, app, appsOpen, tray, sessions, who, starting, adding, menu, listOpen, phoneSide]);
   useEffect(() => setPhoneSide(false), [thread]);
   // the side pane beside the open chat (who's in it, pages, files): open by default on a wide screen, remembered here
   const [sideOn, setSideOn] = useState(() => { try { return localStorage.getItem("side") !== "0"; } catch { return true; } });
@@ -1052,6 +1059,17 @@ export function App() {
       {sessions && solo && <SessionSheet wolt={sessions.wolt} current={sessions.current} terminal={sessions.terminal} onClose={() => setSessions(null)}
         onNew={() => { const t = thread; setSessions(null); if (t) sayIn(t, "/new"); }}
         onPick={(name) => { const t = thread; setSessions(null); if (name !== sessions.current && t) sayIn(t, `/talk ${name}`); }} />}
+      {tray && solo && thread && (() => { const { w, ses, term } = chatNow(), t = thread, go = (f: () => void) => () => { setTray(false); f(); };
+        return <Tray wolt={w} current={ses} onClose={() => setTray(false)} acts={{
+          onNew: go(() => sayIn(t, "/new")),
+          onSessions: go(() => setSessions({ wolt: w, current: ses, terminal: term })),
+          onStop: ses ? go(() => sayIn(t, `/kill ${ses}`)) : undefined,
+          onApps: go(() => setAppsOpen(true)),
+          onBoard: state.status?.[w] ? go(() => openBoard(w)) : undefined,
+          onHelp: go(() => sayIn(t, "/help")),
+        }} />; })()}
+      {appsOpen && solo && <AppsSheet onClose={() => setAppsOpen(false)} onOpen={(a) => { setAppsOpen(false); setApp(a); }} />}
+      {app && solo && <AppPanel app={app} onClose={() => setApp(null)} />}
       {starting && solo && <ToSheet ctx={ctx} wolts={state.members.wolts} working={state.working || {}} status={state.status} only={only || undefined}
         hasChat={(w) => chatsByWolt(roots, replies, state, seen).some((c) => c.wolt === w)}
         onOpen={(w) => { const dm = chatsByWolt(roots, replies, state, seen).find((c) => c.wolt === w); setStarting(false); setOnly(""); if (dm) open(dm.id); }} onStart={startChat} onClose={() => { setStarting(false); setOnly(""); }} />}

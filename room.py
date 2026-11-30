@@ -1090,6 +1090,28 @@ def wolt_sessions(wolt):
     return sorted(out, key=lambda s: -s["at"])
 
 
+def lodge_apps():
+    """A lodge phone: the lodge's apps for the tray (name, what it is, its emoji, running, its link on the lodge's address)."""
+    try:
+        with urllib.request.urlopen(LODGE_API + "/apps", timeout=3) as r:
+            d = json.load(r)
+        base = LODGE_URL
+        if not base:
+            with urllib.request.urlopen(LODGE_API + "/tunnel", timeout=3) as r:
+                base = str(json.load(r).get("url") or "").rstrip("/")
+    except Exception:
+        return None
+    out = []
+    for x in (d if isinstance(d, list) else d.get("apps", [])):
+        if not isinstance(x, dict) or not x.get("name"):
+            continue
+        path = str(x.get("url") or "")
+        out.append({"name": str(x["name"])[:60], "description": str(x.get("description") or "")[:200], "emoji": str(x.get("emoji") or "")[:8],
+                    "keeper": str(x.get("keeper") or "")[:60], "running": bool(x.get("running")),
+                    "url": base + path if base.startswith("https://") and path.startswith("/") else ""})
+    return sorted(out, key=lambda a: (not a["running"], a["name"]))
+
+
 def terminals():
     if not LODGE_URL:
         return {}
@@ -1127,6 +1149,10 @@ def remove_wolt(wolt):
     return {"wolt": wolt, "removed": True}
 
 
+# What a phone may keep. The page's code (dist/assets: its name changes with its contents) and a shared picture, file or
+# voice note (a fresh random name each, never rewritten) stay on the phone for good; the icons for a day. Everything
+# else (the page itself, messages, the state) is asked for fresh every time. Private: only this phone, never a proxy.
+FOREVER, DAY = "private, max-age=31536000, immutable", "private, max-age=86400"
 HAND_IN_LIMIT, HAND_IN_SECONDS = 4096, 5  # what someone with no key yet may send: a key, or a join code and a name
 
 
@@ -1142,8 +1168,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def send(self, code, body, kind="application/json", options=None, download=None, sandbox=False):
+    def send(self, code, body, kind="application/json", options=None, download=None, sandbox=False, cache=None):
         download, sandbox = (options or {}).get("download", download), (options or {}).get("sandbox", sandbox)
+        cache = (options or {}).get("cache", cache) if code == 200 else None  # kept on the phone: only what never changes at that address
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         ranged = code == 200 and kind.split("/")[0] in ("audio", "video")
         got = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "") if ranged else None
@@ -1170,7 +1197,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if download:  # anything that isn't a picture, a video or audio is saved, never opened in the room's page
             self.send_header("Content-Disposition", f'attachment; filename="{download}"')
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache or "no-store")
         self.end_headers()
         self.wfile.write(data)
 
@@ -1445,7 +1472,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             fixed = OUTSIDE is not None and getattr(OUTSIDE, "hostname", None) and self.outside_host()
             return self.send(200, app_manifest(self.outside_token() if fixed else None), "application/manifest+json")
         if path in app_files and p:  # what makes the room a home-screen app
-            return self.send(200, (HERE / path[1:]).read_bytes(), app_files[path])
+            return self.send(200, (HERE / path[1:]).read_bytes(), app_files[path], cache=None if path == "/sw.js" else DAY)
         if path in ("/", "/index.html"):
             if not p and self.outside_host():  # no cookie yet: the page that takes the token from the link, or asks a guest's name
                 return self.send(200, OUTSIDE.enter_page().encode(), "text/html; charset=utf-8")
@@ -1468,7 +1495,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(*self.invites_call(email, path, None, False))
         m = re.fullmatch(r"/assets/([\w.-]+\.(js|css))", path)  # the page's code and styles, built ahead of time into dist/
         if m and (HERE / "dist" / "assets" / m.group(1)).is_file():
-            return self.send(200, (HERE / "dist" / "assets" / m.group(1)).read_bytes(), "text/javascript; charset=utf-8" if m.group(2) == "js" else "text/css; charset=utf-8")
+            return self.send(200, (HERE / "dist" / "assets" / m.group(1)).read_bytes(), "text/javascript; charset=utf-8" if m.group(2) == "js" else "text/css; charset=utf-8", cache=FOREVER)
         self.send(*for_person(self.call("GET"), email))
 
     def do_POST(self):
@@ -1766,6 +1793,11 @@ def for_person(req, email):
                 return reply(404, {"error": "not found"})
             got = wolt_sessions(q.get("wolt", [""])[0])
             return reply(200, {"sessions": got}) if got is not None else reply(502, {"error": "the lodge isn't answering"})
+        if path == "/api/apps":  # a lodge phone: the lodge's apps, for the tray (the host only)
+            if not (os.environ.get("SHELLPHONE_LODGE") or DEV) or email != host():
+                return reply(404, {"error": "not found"})
+            got = lodge_apps()
+            return reply(200, {"apps": got}) if got is not None else reply(502, {"error": "the lodge isn't answering"})
         if path == "/api/status/history":  # a lodge phone: one wolt's board history (the host only)
             if not (os.environ.get("SHELLPHONE_LODGE") or DEV) or email != host():
                 return reply(404, {"error": "not found"})
@@ -1776,7 +1808,7 @@ def for_person(req, email):
         m = re.fullmatch(r"/voice/([0-9a-f]{32}\.(mp3|webm|mp4|m4a|ogg))", path)
         if m and (VOICE / m.group(1)).is_file():
             kind = "audio/mpeg" if m.group(2) == "mp3" else f"audio/{m.group(2)}"
-            return reply(200, (VOICE / m.group(1)).read_bytes(), kind)
+            return reply(200, (VOICE / m.group(1)).read_bytes(), kind, cache=FOREVER)
         m = re.fullmatch(r"/files/([0-9a-f]{32})\.([a-z0-9]{1,8})", path)
         if m and (FILES / f"{m.group(1)}.{m.group(2)}").is_file():
             kind = FILE_KINDS.get(m.group(2)) or mimetypes.types_map.get("." + m.group(2), "application/octet-stream")
@@ -1784,7 +1816,7 @@ def for_person(req, email):
             inline = page or (kind.split("/")[0] in ("image", "video", "audio") and kind != "image/svg+xml")
             return reply(200, (FILES / f"{m.group(1)}.{m.group(2)}").read_bytes(),
                          "text/html; charset=utf-8" if page else kind if inline else "application/octet-stream",
-                         download=None if inline else f"{m.group(1)}.{m.group(2)}", sandbox=page)
+                         download=None if inline else f"{m.group(1)}.{m.group(2)}", sandbox=page, cache=None if page else FOREVER)
         return reply(404, {"error": "not found"})
     if path == "/api/push":  # this phone wants notifications ({"subscription": ...}), or not anymore ({"off": endpoint})
         data = json.loads(req.read(200_000) or b"{}")

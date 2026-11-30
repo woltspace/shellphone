@@ -3,7 +3,7 @@
 // Typing @ suggests the room's wolts; typing / at the start offers a few ready-made asks.
 import { woltFace } from "./Message";
 import { useEffect, useRef, useState } from "react";
-import { File as FileIcon, Mic, Paperclip, Pause, SendHorizontal, X } from "lucide-react";
+import { File as FileIcon, Mic, Paperclip, Pause, SendHorizontal, X, Zap } from "lucide-react";
 import { relayRoom } from "./relay";
 import type { Person, Wolt } from "./room";
 import { personAvatar, woltAvatar } from "./sprites";
@@ -15,9 +15,10 @@ const drafts = new Map<string, string>();
 const attached = new Map<string, { f: File; url?: string }[]>();  // and the files waiting with it
 const MOST = 10;  // files in one message (the room takes no more)
 
-export function Composer({ draft, wolts, people = [], working = {}, host, me, onText, onFiles, onMic, placeholder, lodge }: {
+export function Composer({ draft, wolts, people = [], working = {}, host, me, onText, onFiles, onMic, placeholder, lodge, onTray }: {
   draft: string; wolts: Wolt[]; people?: Person[]; working?: Record<string, unknown>; host?: string; me: string; onText: (t: string) => void; onFiles: (f: File[], text: string) => void; onMic: () => void; placeholder?: string;
   lodge?: boolean;  // a lodge phone: / lists the lodge's own commands for this chat's wolt
+  onTray?: () => void;  // a lodge phone: the ⚡ tray, everything you can do with this chat's wolt
 }) {
   const [text, setTextNow] = useState(() => drafts.get(draft) || "");
   const setText = (t: string) => { setTextNow(t); if (t) drafts.set(draft, t); else drafts.delete(draft); };
@@ -129,6 +130,8 @@ export function Composer({ draft, wolts, people = [], working = {}, host, me, on
         </div>))}</div>}
       {/* the buttons stay at the bottom of the box as it grows, where the thumb is */}
       <div className="flex items-end gap-2">
+        {onTray && <button type="button" aria-label="Tray" onClick={() => { box.current?.blur(); onTray(); }} className="flex-none w-9 h-[46px] -mr-2 grid place-items-center border-0 bg-transparent cursor-pointer">
+          <Zap size={23} className="text-acc" /></button>}
         <button type="button" aria-label={soon ? "Close" : "Attach"} onClick={() => relayRoom ? comingSoon() : pick.current?.click()} className="flex-none w-9 h-[46px] grid place-items-center border-0 bg-transparent cursor-pointer">
           {soon ? <X size={23} className="text-acc" /> : <Paperclip size={23} className="text-acc" />}
         </button>
