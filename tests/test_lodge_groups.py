@@ -48,6 +48,63 @@ class LodgeGroups(unittest.TestCase):
         self.assertFalse(self.r.hears(m["id"], "becky"))
         self.assertTrue(self.r.hears(m["id"], "softie"))
 
+    def lit(self, thread):
+        return sorted(w for w, where in self.r.working_in_now().items() if thread in where)
+
+    def said(self, thread, text, opens=None, **kw):
+        """A message in the group, as the room takes one from a person, then every member's connector reading it.
+        opens: the group's opening message, already there (it has no thread: it is the thread)."""
+        m = opens or self.r.append(**{"kind": "human", "email": "me@example.com", "text": text, "thread": thread, **kw})
+        if m["kind"] == "human":
+            self.r.mark_asked(text, "me@example.com", None if opens else thread, opens)
+        landed = self.lit(thread)
+        self.r.reply = lambda *a, **kw: a
+        for l in self.r.wolts():
+            self.r.for_wolt(type("Req", (), {"method": "GET", "path": "/lodge/messages", "q": {"after": [str(m["n"] - 1)]}})(), l)
+        self.assertEqual(self.lit(thread), landed)  # reading it lights nobody the message didn't
+        with self.r.tx() as c:
+            c.execute("delete from working_in")
+        return landed
+
+    def test_only_who_a_group_message_is_for_shows_working(self):
+        first = self.start("softie", "astre", "becky")
+        t = first["id"]
+        self.assertEqual(self.said(t, "hi all", opens=first), ["softie"])  # the opening message too: the lead's
+        self.assertEqual(self.said(t, "should I expect an answer from astre?"), ["softie"])  # a name without @: the lead's
+        self.assertEqual(self.said(t, "@astre your turn"), ["astre"])
+        self.assertEqual(self.said(t, "write `@astre` to reach her"), ["softie"])  # code names nobody
+        self.assertEqual(self.said(t, "@astre_extra please"), [])  # not a member: the connector hands it to nobody
+        self.assertEqual(self.said(t, "@astre and @outsider"), [])
+        self.assertEqual(self.said(t, "@astre and @softie both"), ["astre", "softie"])
+        self.assertEqual(self.said(t, "@astre look", kind="wolt", wolt="softie", owner="me@example.com"), [])  # a wolt asks nobody
+        with self.r.tx() as c:
+            c.execute("update groups set closed = 1 where thread = ?", (t,))
+        self.assertEqual(self.said(t, "@astre still there?"), [])
+
+    def test_a_group_a_wolt_started_lights_nobody_until_its_person_writes(self):
+        first, problem = self.r.wolt_group({"wolt": "softie", "owner": "me@example.com"}, ["astre"], "you asked for a place to build", "Build")
+        self.assertIsNone(problem)
+        self.assertEqual(self.said(first["id"], first["text"], opens=first), [])
+        self.assertEqual(self.said(first["id"], "go on"), ["softie"])
+
+    def test_the_room_and_the_connector_agree_on_who_a_group_message_is_for(self):
+        """The connector hands a group message over (targets_of); the room shows who is working on it (group_targets).
+        The connector is its own file, so it can't share the code: its two functions are read from it and run here."""
+        import ast, re
+        src = (Path(__file__).resolve().parent.parent / "lodgephone/connector/shellphone/shellphone_connector.py").read_text()
+        g = {"members": ["softie", "astre", "UXwolt"], "lead": "softie", "closed": False}
+        theirs = {"re": re, "KEYS": dict.fromkeys(g["members"], "k")}
+        for node in ast.parse(src).body:
+            if isinstance(node, ast.FunctionDef) and node.name in ("plain", "targets_of"):
+                exec(compile(ast.Module([node], []), "connector", "exec"), theirs)
+        for text in ("hi", "an answer from astre?", "@astre go", "@astre and @softie", "@softie @softie", "thanks @astre.",
+                     "ask @UXwolt, then @softie!", "@uxwolt lower", "@becky look", "@astre and @becky", "@astre_extra please",
+                     "@softie.extra", "mail me@astre", "write `@astre` to reach her", "```\n@astre\n```\nok", "```\n@astre unclosed",
+                     "> @astre said so\nwhat now?", "  > @astre\n@UXwolt you", "@@astre", "-@astre", "(@astre)", "@", ""):
+            self.assertEqual(self.r.group_targets(text, g), theirs["targets_of"](text, g)[0], text)
+        gone = {**g, "lead": "becky"}  # a lead that isn't a member: nobody
+        self.assertEqual(self.r.group_targets("hi", gone), theirs["targets_of"]("hi", gone)[0])
+
     def test_ids_are_never_reused(self):
         a, b = self.start("astre", "softie"), self.start("softie", "becky")
         self.assertNotEqual(self.r.group_of(a["id"])["gid"], self.r.group_of(b["id"])["gid"])
