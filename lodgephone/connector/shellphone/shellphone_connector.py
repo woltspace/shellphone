@@ -92,12 +92,17 @@ def save() -> None:
     tmp.write_text(json.dumps({**{w: {k: v for k, v in s.items() if k != "choices"} for w, s in STATE.items()},
                                "*roots": dict(list(ROOTS.items())[-2000:]),
                                "*events": dict(list(EVENTS.items())[-5000:]),
-                               "*plans": dict(list(PLANS.items())[-1000:])}))
+                               "*plans": {k: v for k, v in PLANS.items() if not v.get("done") or k in recent_done()}}))
     tmp.replace(DATA_DIR / "state.json")
     for old in list(EVENTS)[:-5000]:  # an evicted event: a late edit/ack for it is dropped, never guessed
         EVENTS.pop(old, None)
     for old in [k for k, v in PLANS.items() if v.get("done")][:-1000]:
         PLANS.pop(old, None)
+
+
+def recent_done() -> set[str]:
+    """Finished plans kept on disk: the last 1000 (an unfinished one is always kept, however old)."""
+    return set([k for k, v in PLANS.items() if v.get("done")][-1000:])
 
 
 def split_chat(chat: str) -> tuple[str, str]:
@@ -242,7 +247,8 @@ def plain(text: str) -> str:
 def targets_of(text: str, g: dict) -> tuple[list[str], str]:
     """Who a group message is for: the members it @names (exact handles), else the lead. (targets, error)."""
     members = {w.lower(): w for w in g.get("members", [])}
-    named = re.findall(r"(?<![A-Za-z0-9_.@-])@([A-Za-z0-9][A-Za-z0-9-]{0,39})(?![A-Za-z0-9-])", plain(text))
+    # the whole token after @ (letters, digits, - _ .), a sentence's last dot dropped: @softie_extra is not @softie
+    named = [n.rstrip(".") for n in re.findall(r"(?<![A-Za-z0-9_.@-])@([A-Za-z0-9][A-Za-z0-9_.-]*)", plain(text))]
     out, bad = [], []
     for n in named:
         w = members.get(n.lower())
@@ -296,6 +302,13 @@ async def group_message(wolt: str, m: dict) -> None:
             PLANNING.discard(mid)
         if PLANS[mid].get("error"):
             await group_error(PLANS[mid])
+        if PLANS[mid].get("partial") and not PLANS[mid].get("partial_told"):
+            PLANS[mid]["partial_told"] = True
+            save()
+            try:
+                await post(group_chat(PLANS[mid]["gid"], PLANS[mid]["by"]), PLANS[mid]["partial"], meta={"via": "lodge phone"})
+            except (urllib.error.URLError, OSError, ValueError, NoChat) as exc:
+                logger.warning("couldn't say a partial send: %s", exc)
     if mid in PLANS:
         await run_plan(mid)
 
@@ -320,13 +333,14 @@ async def plan(wolt: str, m: dict) -> dict:
         events.append({"id": f"{NAME}:{chat}:{m['id']}:{op}", "chat": chat, "kind": kind, "body": body, "status": "new", "tries": 0})
     if text.startswith("/"):
         name = text[1:].split()[0].lower() if len(text) > 1 else ""
-        if name != "new" or len(targets) != 1 or not re.search(r"@" + re.escape(targets[0]) + r"(?![A-Za-z0-9-])", plain(text), re.I):
+        if name != "new" or len(targets) != 1 or not re.search(r"@" + re.escape(targets[0]) + r"(?![A-Za-z0-9_-])", plain(text), re.I):
             return {**base, "error": "In a group only /new @wolt works: each wolt's group session stays this group's.", "by": wolt}
         chat = group_chat(g["gid"], targets[0])
         add_pick(events, chat, targets[0])
         add(chat, "command", {"name": "new", "args": []}, "cmd")
         return {**base, "events": events, "done": False, "sender": who}
     files = [f for f in (m.get("files") or [])[:10] if re.fullmatch(r"files/[0-9a-f]{32}\.[a-z0-9]{1,8}", str(f.get("url") or ""))]
+    missing = []
     for t in targets:
         chat = group_chat(g["gid"], t)
         add_pick(events, chat, t)
@@ -334,11 +348,14 @@ async def plan(wolt: str, m: dict) -> dict:
         if text:  # the words go once, on the message, after the context
             add(chat, "message", {"text": (context + "\n---\n" + text)[-wire.MAX_TEXT:]}, "msg")
         for i, f in enumerate(files):
-            body = await group_file(t, f)
+            body = await group_file(t, f)  # raises when it can't come now: nothing is frozen, the message is read again
             if body:
                 body["caption"] = "" if text or i else context[:wire.MAX_TEXT]
                 add(chat, "attachment", body, f"f{i}")
-    return {**base, "events": events, "done": not events, "sender": who}
+            elif str(f.get("name") or "a file") not in missing:
+                missing.append(str(f.get("name") or "a file"))
+    partial = f"{', '.join(missing)[:200]} couldn't be passed on (gone or too big): the rest went." if missing else ""
+    return {**base, "events": events, "done": not events, "sender": who, **({"partial": partial, "by": wolt} if partial else {})}
 
 
 def add_pick(events: list, chat: str, wolt: str) -> None:
@@ -353,9 +370,11 @@ async def group_file(wolt: str, f: dict) -> dict | None:
     found = re.fullmatch(r"files/([0-9a-f]{32})\.([a-z0-9]{1,8})", url)
     try:
         data = await asyncio.to_thread(room_file, wolt, url)
-    except (urllib.error.URLError, OSError) as exc:
-        logger.warning("a group file for %s didn't come: %s", wolt, exc)
-        return None
+    except urllib.error.HTTPError as exc:
+        if exc.code in (403, 404, 410):  # gone for good, or not this wolt's to read: said in the group
+            logger.warning("a group file for %s is gone: %s", wolt, exc)
+            return None
+        raise
     if len(data) > MAX_FILE:
         return None
     ext = found.group(2)
@@ -377,20 +396,34 @@ async def run_plan(mid: str) -> None:
     p = PLANS.get(mid)
     if not p or p.get("done"):
         return
-    stuck = set()  # a binding whose earlier event isn't through: its later ones wait (pick before payload)
+    asker = sorted({split_chat(ev["chat"])[0] for ev in p["events"]} & set(KEYS))
+    if asker:  # every run, whoever runs it: the room's word now, not what was cached (raises: nothing sent)
+        await refresh_groups(asker[0])
+    through = ("accepted", "duplicate")
+    blocked: dict[str, str] = {}  # binding -> why its later events can't go (an earlier one isn't through)
     for ev in p["events"]:
-        if ev["status"] in ("accepted", "duplicate", "cancelled", "gave_up"):
-            continue
         chat = ev["chat"]
+        if ev["status"] in through:
+            continue
+        if ev["status"] in ("cancelled", "gave_up"):
+            blocked.setdefault(chat, ev["status"])
+            continue
         wolt, gid = split_chat(chat)
         g = GROUPS.get(gid)
         if not wolt or not g or g.get("closed") or wolt not in g.get("members", []):
             ev["status"] = "cancelled"
+            blocked.setdefault(chat, "cancelled")
             continue
-        if chat in stuck:
+        if chat in blocked:
+            if blocked[chat] in ("cancelled", "gave_up"):  # its prerequisite never will be through: neither will it
+                ev["status"] = blocked[chat]
             continue
         if ev.get("pick") and STATE.get(chat, {}).get("chosen"):
             ev["status"] = "accepted"
+            continue
+        if not ev.get("pick") and not STATE.get(chat, {}).get("chosen"):  # never a payload to an unpicked binding
+            ev["status"] = "cancelled" if not any(e.get("pick") and e["chat"] == chat for e in p["events"]) else ev["status"]
+            blocked[chat] = ev["status"] if ev["status"] == "cancelled" else "waiting"
             continue
         remember(ev["id"], chat)
         ev["tries"] += 1
@@ -403,11 +436,11 @@ async def run_plan(mid: str) -> None:
                 s = STATE.setdefault(chat, {})
                 s["seen_n"] = max(int(s.get("seen_n", 0)), int(p.get("n", 0)))
         else:
-            stuck.add(chat)
+            blocked[chat] = ev["status"]
         save()
     if all(ev["status"] in ("accepted", "duplicate", "cancelled", "gave_up") for ev in p["events"]):
         p["done"] = True
-        lost = sorted({split_chat(ev["chat"])[0] for ev in p["events"] if ev["status"] == "gave_up"})
+        lost = sorted({split_chat(ev["chat"])[0] for ev in p["events"] if ev["status"] == "gave_up"} - {""})
         if lost:
             p["error"], p["by"] = f"That didn't reach {', '.join(lost)} (the lodge didn't take it). Send it again?", lost[0]
             await group_error(p)
@@ -430,9 +463,6 @@ async def group_error(p: dict) -> None:
 async def retry_plans() -> None:
     for mid, p in list(PLANS.items()):
         if not p.get("done") and mid not in PLANNING:
-            wolts = {split_chat(ev["chat"])[0] for ev in p["events"]} & set(KEYS)
-            if wolts:
-                await refresh_groups(sorted(wolts)[0])
             await run_plan(mid)
 
 
@@ -468,24 +498,30 @@ async def poll(wolt: str) -> None:
         save()
         return
     allowed = owners()
-    for m in new:
-        s["after"] = max(s["after"], m.get("n", 0))
-        if m.get("kind") != "human":
-            continue  # unheard, other wolts, activity, reactions: not for the lodge
-        tid = m.get("thread") or m["id"]
-        if tid not in THREADS and tid not in ROOTS:
-            await refresh_groups(wolt)  # a chat this connector hasn't placed yet may be a group
-        if tid in THREADS:  # a group: planned once for all its wolts, never handed to a DM
-            await group_message(wolt, m)
-            continue
-        if ROOTS.get(m.get("thread") or "", wolt) != wolt:
-            continue  # another wolt's chat: one chat, one wolt (the room's main wolt hears every chat)
-        who = str(m.get("email") or "").lower()
-        if not allowed or who not in allowed:
-            logger.info("Ignoring a room message: not an owner")
-            continue
-        await hand_in(wolt, m)
-    save()
+    try:
+        for m in new:  # the place moves on only once a message is handled or skipped for good: a failure (the
+            await take(wolt, m, allowed)  # room's groups unreadable, say) leaves it to be read again next time
+            s["after"] = max(s["after"], m.get("n", 0))
+    finally:
+        save()
+
+
+async def take(wolt: str, m: dict, allowed: set[str]) -> None:
+    if m.get("kind") != "human":
+        return  # unheard, other wolts, activity, reactions: not for the lodge
+    tid = m.get("thread") or m["id"]
+    if tid not in THREADS and tid not in ROOTS:
+        await refresh_groups(wolt)  # a chat this connector hasn't placed yet may be a group
+    if tid in THREADS:  # a group: planned once for all its wolts, never handed to a DM
+        await group_message(wolt, m)
+        return
+    if ROOTS.get(m.get("thread") or "", wolt) != wolt:
+        return  # another wolt's chat: one chat, one wolt (the room's main wolt hears every chat)
+    who = str(m.get("email") or "").lower()
+    if not allowed or who not in allowed:
+        logger.info("Ignoring a room message: not an owner")
+        return
+    await hand_in(wolt, m)
 
 
 def reload_keys() -> None:

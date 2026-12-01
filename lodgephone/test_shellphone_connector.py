@@ -8,6 +8,7 @@ import os
 import tempfile
 import threading
 import unittest
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -508,3 +509,78 @@ class GroupTest(unittest.TestCase):
         self.assertEqual([b["name"] for _, b in cmds], ["wolt", "new", "wolt"])  # no sessions/talk; "2" is just words
         self.assertFalse(any(k == "selection" for k, *_ in self.sent()))
         self.assertEqual(len([p for p in self.room.posts if "only /new @wolt" in p[1]["text"]]), 2)
+
+    # --- recovery paths (review of 9008c63) ---
+
+    def test_a_pick_that_never_goes_through_holds_the_payload_for_good(self):
+        self.client.answers = ["failed"] * self.sc.MAX_TRIES
+        self.say(id="t1", text="private group message", picked=True)
+        self.run_(self.sc.poll("softie"))
+        for _ in range(self.sc.MAX_TRIES + 2):
+            self.run_(self.sc.retry_plans())
+        self.assertFalse(any(k == "message" for k, *_ in self.client.events))
+        self.assertTrue(self.sc.PLANS["t1"]["done"])
+        self.assertEqual({e["status"] for e in self.sc.PLANS["t1"]["events"]}, {"gave_up"})
+        self.assertTrue(any("didn't reach softie" in p[1]["text"] for p in self.room.posts))
+
+    def test_a_file_that_is_gone_is_said_and_one_that_cant_come_now_is_read_again(self):
+        url = "files/" + "c" * 32 + ".png"
+        self.say(id="t1", text="inspect attached", files=[{"url": url, "name": "missing.png"}], picked=True)
+        self.polls()
+        self.assertTrue(any("missing.png couldn't be passed on" in p[1]["text"] for p in self.room.posts))
+        self.assertTrue(any(k == "message" for k, *_ in self.client.events))  # the words still went
+        url2 = "files/" + "d" * 32 + ".png"
+        self.room.files[url2] = b"D"
+        self.say(thread="t1", text="this one", files=[{"url": url2, "name": "d.png"}])
+        real = self.sc.room_file
+        def flaky(w, u):
+            raise urllib.error.URLError("room busy")
+        self.sc.room_file = flaky
+        with self.assertRaises(urllib.error.URLError):
+            self.run_(self.sc.poll("softie"))
+        mid = self.room.messages[-1]["id"]
+        self.assertNotIn(mid, self.sc.PLANS)  # nothing frozen without the file
+        self.sc.room_file = real
+        self.polls()
+        self.assertTrue(any(k == "attachment" for k, *_ in self.client.events))
+
+    def test_an_unfinished_plan_survives_a_restart_however_old(self):
+        self.sc.PLANS["old"] = {"done": False, "events": []}
+        for i in range(1001):
+            self.sc.PLANS[str(i)] = {"done": True, "events": []}
+        self.sc.save()
+        self.sc.PLANS.clear(); self.sc.STATE.clear(); self.sc.EVENTS.clear(); self.sc.load()
+        self.assertIn("old", self.sc.PLANS)
+        self.assertEqual(len([k for k, v in self.sc.PLANS.items() if v.get("done")]), 1000)
+
+    def test_a_message_is_read_again_when_the_groups_cant_be_read(self):
+        self.say(id="t1", text="must arrive", picked=True)
+        real = self.sc.refresh_groups
+        async def down(w):
+            raise urllib.error.URLError("temporary")
+        self.sc.refresh_groups = down
+        for w in ("softie", "UXwolt"):
+            with self.assertRaises(urllib.error.URLError):
+                self.run_(self.sc.poll(w))
+        self.sc.refresh_groups = real
+        self.polls()
+        self.assertIn("t1", self.sc.PLANS)
+        self.assertTrue(any(k == "message" for k, *_ in self.client.events))
+
+    def test_any_poller_running_a_plan_asks_the_room_first(self):
+        self.client.answers = ["failed"]
+        self.say(id="t1", text="closed group payload", picked=True)
+        self.run_(self.sc.poll("softie"))
+        self.room.groups[0]["closed"] = True
+        before = len(self.client.events)
+        self.run_(self.sc.poll("UXwolt"))
+        self.assertEqual(len(self.client.events), before)
+        self.assertFalse(any(k == "message" for k, *_ in self.client.events))
+
+    def test_a_longer_handle_is_not_a_member(self):
+        self.run_(self.sc.refresh_groups("softie"))
+        g = self.sc.GROUPS[self.G1]
+        self.assertEqual(self.sc.targets_of("@softie_extra please", g)[0], [])
+        self.assertTrue(self.sc.targets_of("@softie_extra please", g)[1])
+        self.assertEqual(self.sc.targets_of("thanks @softie.", g), (["softie"], ""))
+        self.assertEqual(self.sc.targets_of("ask @UXwolt, then @softie!", g)[0], ["UXwolt", "softie"])
