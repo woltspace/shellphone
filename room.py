@@ -1755,8 +1755,14 @@ def for_wolt(req, l):
             return reply(200, {"owner": l["owner"], "host": host(), "groups": groups_now(l["wolt"])})
         if path == "/lodge/thread":  # a wolt answering in a thread reads it whole, however long ago it started
             found = thread(q.get("id", [""])[0])
-            if len(found) > 1 and not hears(found[0]["id"], l["wolt"]):  # a thread is read by the agents in it
+            # A thread is read by the agents in it, from its first message: a group by its members while it is open, a
+            # chat that is still one message by who hears that message. Checked on every read, so on every page.
+            if found and not (hears(found[0]["id"], l["wolt"]) if len(found) > 1 or group_of(found[0]["id"]) else heard(found[0], l["wolt"])):
                 return reply(403, {"error": "you're paused in this thread" if where_in(found[0]["id"], l["wolt"]) else "you're not in this thread: a person brings you in, or someone tags you there"})
+            if found and (q.get("last") or q.get("before")):  # a page of it (history.py): the last N before message number B
+                before, last = [int(q.get(k, ["0"])[0]) if q.get(k, ["0"])[0].isdigit() else 0 for k in ("before", "last")]
+                found = [m for m in found if not before or m["n"] < before][-max(1, min(last or 30, 200)):]
+                return reply(200, {"owner": l["owner"], "members": members(), "messages": found, "reactions": reactions_now({m["id"] for m in found})})
             return reply(200, {"owner": l["owner"], "members": members(), "messages": found, "reactions": reactions_now({m["id"] for m in found})}) if found else reply(404, {"error": "there's no such thread"})
         if path == "/lodge/file":  # a picture or file a person shared, for a wolt that hears the message it came with
             url = q.get("url", [""])[0]

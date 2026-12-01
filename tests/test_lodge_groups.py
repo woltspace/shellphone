@@ -199,6 +199,57 @@ class LodgeGroups(unittest.TestCase):
         stored = [m for m in r.messages() if m.get("thread") == t]  # what was kept says the same
         self.assertEqual(sum(len(m.get("asks") or []) for m in stored), r.GROUP_WAKES)
 
+    def reads(self, wolt, thread, **q):
+        """A wolt reading a thread back, as over HTTP: (status, the texts it was given)."""
+        self.r.reply = lambda code, body=None, *a, **kw: (code, body)
+        l = next(x for x in self.r.wolts() if x["wolt"] == wolt)
+        req = type("Req", (), {"method": "GET", "path": "/lodge/thread", "q": {"id": [thread], **{k: [str(v)] for k, v in q.items()}}})()
+        code, body = self.r.for_wolt(req, l)
+        return code, [m.get("text") for m in (body or {}).get("messages", [])]
+
+    def test_a_groups_history_is_its_members_from_the_first_message(self):
+        t = self.start("softie", "astre")["id"]
+        self.assertEqual(self.reads("astre", t), (200, ["hi all"]))  # the opening message alone
+        self.assertEqual(self.reads("becky", t), (403, []))  # and nobody else's, even while it is the only one
+        self.r.append(kind="human", email="me@example.com", text="second", thread=t)
+        self.assertEqual(self.reads("softie", t)[1], ["hi all", "second"])
+        self.assertEqual(self.reads("becky", t), (403, []))
+        alone = self.r.append(who={"softie": "in"}, kind="human", email="me@example.com", text="just softie and me")["id"]
+        self.assertEqual(self.reads("softie", alone), (200, ["just softie and me"]))
+        self.assertEqual(self.reads("astre", alone), (403, []))  # another wolt's chat, one message long
+        self.assertEqual(self.reads("softie", "0" * 32)[0], 404)
+
+    def test_history_comes_in_pages_and_each_page_is_checked(self):
+        t = self.start("softie", "astre")["id"]
+        ns = [self.r.append(kind="human", email="me@example.com", text=f"m{i}", thread=t)["n"] for i in range(2, 8)]
+        self.assertEqual(self.reads("astre", t, last=2), (200, ["m6", "m7"]))
+        self.assertEqual(self.reads("astre", t, last=2, before=ns[4]), (200, ["m4", "m5"]))
+        self.assertEqual(self.reads("astre", t, last=500, before=ns[0]), (200, ["hi all"]))
+        self.assertEqual(self.reads("astre", t, before=1), (200, []))
+        self.assertEqual(len(self.reads("astre", t)[1]), 7)  # no page asked: the whole thread, as before
+        long = self.start("softie", "astre")["id"]
+        for i in range(210):
+            self.r.append(kind="human", email="me@example.com", text=f"n{i}", thread=long)
+        self.assertEqual(len(self.reads("astre", long, last=5000)[1]), 200)  # a page is 200 messages at most
+        with self.r.tx() as c:  # astre is taken out between two pages
+            c.execute("update groups set members = ? where thread = ?", ('["softie"]', t))
+        self.assertEqual(self.reads("astre", t, last=2, before=ns[2]), (403, []))
+        self.assertEqual(self.reads("softie", t, last=1)[0], 200)
+        with self.r.tx() as c:
+            c.execute("update groups set closed = 1 where thread = ?", (t,))
+        self.assertEqual(self.reads("softie", t, last=1), (403, []))  # a closed group is read by nobody
+
+    def test_reading_back_changes_nothing(self):
+        t = self.start("softie", "astre")["id"]
+        self.said(t, "@astre your turn")
+        self.wolt_says(t, "softie", "@astre and again")
+        state = lambda: [self.r.q(f"select * from {table} order by 1, 2") for table in ("seen", "working_in", "messages", "thread_who")]
+        before = [[tuple(row) for row in rows] for rows in state()]
+        for _ in range(3):
+            self.reads("astre", t, last=1)
+            self.reads("astre", t)
+        self.assertEqual([[tuple(row) for row in rows] for rows in state()], before)  # no receipt, no working sign, no wake spent
+
     def test_ids_are_never_reused(self):
         a, b = self.start("astre", "softie"), self.start("softie", "becky")
         self.assertNotEqual(self.r.group_of(a["id"])["gid"], self.r.group_of(b["id"])["gid"])
