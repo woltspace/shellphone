@@ -80,6 +80,26 @@ class LodgeGroups(unittest.TestCase):
         self.start("softie", "astre")  # the person's own groups never count
         self.assertEqual(len(self.r.groups_now()), self.r.GROUPS_AN_HOUR + 2)
 
+    def test_asks_at_the_same_moment_cant_pass_the_hourly_count(self):
+        import threading
+        me, r = {"wolt": "softie", "owner": "me@example.com"}, self.r
+        count, gate, results = r.q, threading.Barrier(8), []
+
+        def slow_count(sql, *args):  # every ask has counted before any of them starts a group, unless they take turns
+            rows = count(sql, *args)
+            if "from groups g join" in sql:
+                try:
+                    gate.wait(timeout=0.3)
+                except threading.BrokenBarrierError:
+                    pass
+            return rows
+        r.q = slow_count
+        self.addCleanup(lambda: setattr(r, "q", count))
+        ts = [threading.Thread(target=lambda: results.append(r.wolt_group(me, ["astre"], "again"))) for _ in range(8)]
+        [t.start() for t in ts]; [t.join() for t in ts]
+        self.assertEqual(sum(1 for m, problem in results if m), r.GROUPS_AN_HOUR)
+        self.assertEqual(len(r.groups_now()), r.GROUPS_AN_HOUR)
+
     def test_a_plain_chat_is_not_a_group(self):
         m = self.r.append(who={"softie": "in"}, kind="human", email="me@example.com", text="dm")
         self.assertIsNone(self.r.group_of(m["id"]))

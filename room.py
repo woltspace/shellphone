@@ -307,14 +307,14 @@ def wolt_group(l, members, text, title=None):
         return None, "every member is a wolt of your own person, in this room"
     if not text:
         return None, "text is the group's first message: say why you started it"
-    since = time.time() - 3600
-    mine = [r for r in q("select g.thread from groups g join messages m on m.id = g.thread where g.lead = ? and m.kind = 'wolt' and g.at > ?", l["wolt"], since)]
-    if len(mine) >= GROUPS_AN_HOUR:
-        return None, f"you started {GROUPS_AN_HOUR} groups in the last hour: use one of them"
     group = [l["wolt"], *others]
     named = " ".join(str(title or "").split())[:80]
-    return append(who={w: "in" for w in group}, group=group, kind="wolt", wolt=l["wolt"], owner=l["owner"],
-                  creature=l.get("creature", "raccoon"), text=text, **({"title": named} if named else {})), None
+    with LOCK:  # counted and started in one step: two asks at the same moment can't both be the third
+        mine = q("select 1 from groups g join messages m on m.id = g.thread where g.lead = ? and m.kind = 'wolt' and g.at > ?", l["wolt"], time.time() - 3600)
+        if len(mine) >= GROUPS_AN_HOUR:
+            return None, f"you started {GROUPS_AN_HOUR} groups in the last hour: use one of them"
+        return append(who={w: "in" for w in group}, group=group, kind="wolt", wolt=l["wolt"], owner=l["owner"],
+                      creature=l.get("creature", "raccoon"), text=text, **({"title": named} if named else {})), None
 
 
 def group_of(thread, c=None):
@@ -1754,8 +1754,14 @@ def for_wolt(req, l):
         where = thread_of(q.get("thread", [""])[0])
         if shut(l, where):
             return reply(403, {"error": shut(l, where)})
+        try:  # what its connector knows of it (Info), as on a message: ?meta={...}
+            extra, problem = check_extra({"meta": json.loads(q["meta"][0])} if q.get("meta") else {})
+        except ValueError:
+            extra, problem = {}, "meta is up to 12 short strings"
+        if problem:
+            return reply(400, {"error": problem})
         m = append(kind="wolt", wolt=l["wolt"], owner=l["owner"], creature=l.get("creature", "raccoon"),
-                   text=q.get("text", [""])[0].strip()[:8000], files=save_uploads(q, req.read(UPLOAD_LIMIT * min(10, len(q.get("name", [""]))))), **where)
+                   text=q.get("text", [""])[0].strip()[:8000], files=save_uploads(q, req.read(UPLOAD_LIMIT * min(10, len(q.get("name", [""]))))), **extra, **where)
         with tx() as c:
             stop_working(c, l["wolt"], where.get("thread") or "")  # done here; still lit wherever else it is working
         return reply(200, m)
@@ -1807,13 +1813,16 @@ def for_wolt(req, l):
         where = thread_of(data.get("thread"))
         if shut(l, where):
             return reply(403, {"error": shut(l, where)})
+        extra, problem = check_extra({"meta": data["meta"]} if data.get("meta") is not None else {})
+        if problem:
+            return reply(400, {"error": problem})
         p, problem = put_page(l["wolt"], data.get("html"), data.get("title"), data.get("line"), data.get("id"))
         if problem:
             return reply(404 if problem == "there's no such page" else 400, {"error": problem})
         if data.get("id"):
             return reply(200, {"id": p["id"], "v": p["v"]})
         m = append(kind="wolt", wolt=l["wolt"], owner=l["owner"], creature=l.get("creature", "raccoon"), text=str(data.get("text", "")).strip()[:8000],
-                   page={"id": p["id"], "title": p["title"], "line": p["line"], "v": p["v"]}, **where)
+                   page={"id": p["id"], "title": p["title"], "line": p["line"], "v": p["v"]}, **extra, **where)
         with tx() as c:
             c.execute("update pages set message = ? where id = ?", (m["id"], p["id"]))
             stop_working(c, l["wolt"], where.get("thread") or "")  # done here; still lit wherever else it is working
