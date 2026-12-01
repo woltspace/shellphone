@@ -256,8 +256,14 @@ def up(a):
     mine = next((x for x in lodge("GET", "/apps") or [] if x.get("name") == APP), None)
     if not mine or not mine.get("pid"):
         lodge("POST", f"/apps/{APP}/start")
-    lodge("POST", f"/apps/{APP}/share")  # reachable at its address, behind the lodge's Cloudflare login
-    say("4. The phone is started." + (f" Open {a.url} on your phone and add it to your home screen." if a.url else ""))
+    # Reachable at its address, behind the lodge's Cloudflare login. Only on a lodge with its own tunnel: without one
+    # the lodge would hand the app a throwaway public address, where no login the phone trusts can ever be shown.
+    named = bool(lodge_env(wd).get("CLOUDFLARE_TUNNEL_URL"))
+    if named:
+        lodge("POST", f"/apps/{APP}/share")
+    say("4. The phone is started." + (f" Open {a.url} on your phone and add it to your home screen." if a.url and named else ""))
+    if not named:
+        say("   It is not shared: this lodge has no Cloudflare tunnel of its own (the woltspace cloudflare skill sets one up). Then run this again.")
     say("   The lodge starts the connector when it starts: restart the lodge once (woltspace restart), the owner's call.")
 
 
