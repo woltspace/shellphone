@@ -227,6 +227,21 @@ def thread(mid):
     return [root] + [as_message(row) for row in q("select * from messages where json_extract(data, '$.thread') = ? and kind in ('human', 'wolt') order by n", mid)] if root else []
 
 
+SAID_IN = "select * from messages where json_extract(data, '$.thread') = ? and kind in ('human', 'wolt')"
+
+
+def has_replies(mid):
+    return bool(q(SAID_IN + " limit 1", mid))
+
+
+def thread_page(mid, last, before):
+    """A page of a thread, oldest first: its last `last` messages (200 at most) before message number `before` (0: the
+    newest). The database cuts it: reading one page of a long chat doesn't read the chat."""
+    rows = q(f"select * from ({SAID_IN} union select * from messages where id = ?) where (? = 0 or n < ?) order by n desc limit ?",
+             mid, mid, before, before, max(1, min(last or 30, 200)))
+    return [as_message(row) for row in reversed(rows)]
+
+
 def thread_of(value):
     """Threads, the Matrix way: a reply names the message its thread hangs off. One level only, so a reply to a reply
     lands in the same thread."""
@@ -1754,16 +1769,25 @@ def for_wolt(req, l):
         if path == "/lodge/groups":  # a lodge phone's groups this wolt is in: who is in each, who leads
             return reply(200, {"owner": l["owner"], "host": host(), "groups": groups_now(l["wolt"])})
         if path == "/lodge/thread":  # a wolt answering in a thread reads it whole, however long ago it started
-            found = thread(q.get("id", [""])[0])
-            # A thread is read by the agents in it, from its first message: a group by its members while it is open, a
-            # chat that is still one message by who hears that message. Checked on every read, so on every page.
-            if found and not (hears(found[0]["id"], l["wolt"]) if len(found) > 1 or group_of(found[0]["id"]) else heard(found[0], l["wolt"])):
-                return reply(403, {"error": "you're paused in this thread" if where_in(found[0]["id"], l["wolt"]) else "you're not in this thread: a person brings you in, or someone tags you there"})
-            if found and (q.get("last") or q.get("before")):  # a page of it (history.py): the last N before message number B
+            tid = q.get("id", [""])[0]
+            root = message(tid)
+            if not root:
+                return reply(404, {"error": "there's no such thread"})
+            # A thread is read by the agents in it, from its first message, and this is checked on every read, so on
+            # every page. A group: its members while it is open, whatever the room's default for other threads is.
+            # Another chat: who is in it, or while it is still one message, who hears that message.
+            if group_of(tid):
+                may = where_in(tid, l["wolt"]) == "in"
+            else:
+                may = hears(tid, l["wolt"]) if has_replies(tid) else heard(root, l["wolt"])
+            if not may:
+                return reply(403, {"error": "you're paused in this thread" if where_in(tid, l["wolt"]) == "paused" else "you're not in this thread: a person brings you in, or someone tags you there"})
+            if q.get("last") or q.get("before"):  # a page of it (history.py): the last N before message number B, cut by the database
                 before, last = [int(q.get(k, ["0"])[0]) if q.get(k, ["0"])[0].isdigit() else 0 for k in ("before", "last")]
-                found = [m for m in found if not before or m["n"] < before][-max(1, min(last or 30, 200)):]
-                return reply(200, {"owner": l["owner"], "members": members(), "messages": found, "reactions": reactions_now({m["id"] for m in found})})
-            return reply(200, {"owner": l["owner"], "members": members(), "messages": found, "reactions": reactions_now({m["id"] for m in found})}) if found else reply(404, {"error": "there's no such thread"})
+                found = thread_page(tid, last, before)
+            else:
+                found = thread(tid)
+            return reply(200, {"owner": l["owner"], "members": members(), "messages": found, "reactions": reactions_now({m["id"] for m in found})})
         if path == "/lodge/file":  # a picture or file a person shared, for a wolt that hears the message it came with
             url = q.get("url", [""])[0]
             m = re.fullmatch(r"files/([0-9a-f]{32}\.[a-z0-9]{1,8})", url)

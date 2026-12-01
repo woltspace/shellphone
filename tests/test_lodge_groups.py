@@ -219,6 +219,24 @@ class LodgeGroups(unittest.TestCase):
         self.assertEqual(self.reads("astre", alone), (403, []))  # another wolt's chat, one message long
         self.assertEqual(self.reads("softie", "0" * 32)[0], 404)
 
+    def test_a_groups_history_stays_its_members_whatever_the_rooms_default_for_threads(self):
+        """A room may let every agent into ordinary threads by default. A group is never ordinary: an outsider, a member
+        taken out and anyone in a closed group read nothing."""
+        t = self.start("softie", "astre")["id"]
+        self.r.append(kind="human", email="me@example.com", text="second", thread=t)
+        old, self.r.WHO_DEFAULT = self.r.WHO_DEFAULT, "in"
+        self.addCleanup(lambda: setattr(self.r, "WHO_DEFAULT", old))
+        self.assertEqual(self.reads("astre", t)[0], 200)
+        self.assertEqual(self.reads("becky", t), (403, []))
+        self.assertEqual(self.reads("becky", t, last=1), (403, []))
+        with self.r.tx() as c:
+            c.execute("update groups set members = ? where thread = ?", ('["softie"]', t))
+        self.assertEqual(self.reads("astre", t), (403, []))
+        with self.r.tx() as c:
+            c.execute("update groups set closed = 1 where thread = ?", (t,))
+        self.assertEqual(self.reads("softie", t), (403, []))
+        self.assertEqual(self.reads("softie", t, last=1), (403, []))
+
     def test_history_comes_in_pages_and_each_page_is_checked(self):
         t = self.start("softie", "astre")["id"]
         ns = [self.r.append(kind="human", email="me@example.com", text=f"m{i}", thread=t)["n"] for i in range(2, 8)]

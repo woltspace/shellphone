@@ -609,8 +609,43 @@ class GroupTest(unittest.TestCase):
                            ("astre", "g_0123456789_astre"),     # a wolt the phone has no key for
                            ("", "g_0123456789_softie")):        # not a wolt's session
             self.assertTrue(self.history(wolt, chat).startswith("STOP history:"), (wolt, chat))
-        os.environ["SHELLPHONE_ROOM_URL"] = "http://example.com:80"  # only ever a room on this computer
-        self.assertIn("on this computer", self.history("softie", "g_0123456789_softie"))
+        port = self.room.url.rsplit(":", 1)[1]
+        for elsewhere in ("http://example.com:80", f"http://127.0.0.1:{port}@example.com", f"http://user:pw@127.0.0.1:{port}",
+                          f"https://127.0.0.1:{port}", "http://127.0.0.1", f"http://127.0.0.1:{port}/x", f"http://127.0.0.1.example.com:{port}",
+                          f"http://localhost.example.com:{port}", f"http://[::1]:{port}", "http://127.0.0.1:notaport"):
+            os.environ["SHELLPHONE_ROOM_URL"] = elsewhere  # only ever a room on this computer, said exactly
+            self.assertIn("on this computer", self.history("softie", "g_0123456789_softie"), elsewhere)
+
+    def test_history_never_follows_the_room_elsewhere_with_the_wolts_key(self):
+        seen = []
+
+        class Elsewhere(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                seen.append((self.path, self.headers.get("Authorization")))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"groups": [], "messages": []}')
+
+        class Redirecting(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{other.server_port}/taken")
+                self.end_headers()
+
+        other, front = ThreadingHTTPServer(("127.0.0.1", 0), Elsewhere), ThreadingHTTPServer(("127.0.0.1", 0), Redirecting)
+        for server in (other, front):
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.shutdown)
+        os.environ["SHELLPHONE_ROOM_URL"] = f"http://127.0.0.1:{front.server_port}"
+        got = self.history("softie", "g_0123456789_softie")
+        self.assertTrue(got.startswith("STOP history: the room said no (302"), got)
+        self.assertEqual(seen, [])  # nothing reached the other place, the key least of all
 
     def test_wolts_past_their_cap_wake_nobody_and_the_group_is_told_once(self):
         self.client.welcome = {"features": ["from_wolt"]}

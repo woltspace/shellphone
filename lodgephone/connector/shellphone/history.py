@@ -35,15 +35,30 @@ def room_url() -> str:
             said = (data_dir() / "room_url").read_text().strip()
         except OSError:
             said = ""
-    if not said.startswith(("http://127.0.0.1:", "http://localhost:")):
+    try:  # exactly http://127.0.0.1:PORT or http://localhost:PORT: the wolt's key goes nowhere else
+        at = urllib.parse.urlsplit(said.rstrip("/"))
+        local = (at.scheme == "http" and at.hostname in ("127.0.0.1", "localhost") and bool(at.port)
+                 and at.netloc == f"{at.hostname}:{at.port}" and not (at.path or at.query or at.fragment))
+    except ValueError:
+        local = False
+    if not local:
         raise SystemExit("history: I don't know where the room is (it must be on this computer)")
-    return said.rstrip("/")
+    return f"http://{at.hostname}:{at.port}"
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A room doesn't send a wolt elsewhere: a redirect is refused, so the key is never carried along one."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "the room redirected", headers, fp)
+
+
+OPENER = urllib.request.build_opener(NoRedirect, urllib.request.ProxyHandler({}))  # straight to this computer, no proxy
 
 
 def ask(key: str, path: str) -> dict:
     req = urllib.request.Request(room_url() + path, headers={"Authorization": f"Bearer {key}", "User-Agent": "lodgephone-history"})
     try:
-        with urllib.request.urlopen(req, timeout=15) as res:
+        with OPENER.open(req, timeout=15) as res:
             return json.loads(res.read())
     except urllib.error.HTTPError as exc:
         try:
