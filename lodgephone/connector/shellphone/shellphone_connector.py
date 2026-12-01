@@ -791,16 +791,21 @@ async def on_send(frame: dict) -> dict:
             pass
     wolt = chat
     text = re.sub(rf"^\S+ {re.escape(me)}: ", "", body.strip(), count=1)  # the lodge's "🦝 softie: ": the room shows who
-    if session and wolt_of(session) == me:  # this session is the one talking in this chat now
-        STATE.setdefault(chat, {}).update(session=session, terminal=link if link.startswith("https://") else "")
+    # Which session this chat talks to is the lodge's word (quiet, switched), never the sender's: a line from another
+    # session of the wolt lands here without moving the chat, so it is marked as that ("from"), and the chat keeps
+    # naming the session the owner's next message will reach. Only a chat with no session known yet takes the sender's.
+    known = STATE.setdefault(chat, {}).get("session") or ""
+    mine = bool(session) and wolt_of(session) == me and known in ("", session)
+    if mine:
+        STATE[chat].update(session=session, terminal=link if link.startswith("https://") else "")
     try:
         if frame["method"] == "document":
             sent = await deliver_file(wolt, text, frame)
             return {"status": "delivered", "message_id": str(sent.get("id") or "")}
         # A voice note: the room reads the words aloud itself, in the wolt's own room voice.
         sent = await post(wolt, text, voice=frame["method"] == "voice",
-                          meta={"via": f"notify ({frame['method']})", **({"session": session} if session else {})},
-                          terminal=link if session and wolt_of(session) == me else "")
+                          meta={"via": f"notify ({frame['method']})", **({"session": session} if mine else {"from": session} if session else {})},
+                          terminal=link if mine else "")
         for path in site_pages(me, text):  # its own pages, linked: shown right in the phone
             data = await asyncio.to_thread(fetch_site, path)
             if data:

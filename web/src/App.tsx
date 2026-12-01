@@ -1007,7 +1007,7 @@ export function App() {
           const line = st && w ? <StatusLine key={w} wolt={w} status={st} lastAt={list.filter((m) => m.kind === "wolt").at(-1)?.at} answer={(text) => sayIn(thread, text)} onBoard={() => openBoard(w)} /> : undefined;
           const term = list.filter((m) => m.terminal).at(-1)?.terminal;
           return line || short ? <>{line}{w && <button type="button" onClick={() => setSessions({ wolt: w, current: ses, terminal: term })} title={ses}
-            className="block max-w-full p-0 border-0 bg-transparent text-left text-[11px] font-mono text-dim truncate cursor-pointer active:opacity-60">session: {short || "the lodge's pick"} ▾</button>}</> : undefined; })() : undefined}
+            className="block max-w-full p-0 border-0 bg-transparent text-left text-[12px] font-mono text-ink truncate cursor-pointer active:opacity-60">talking to: {short || "the lodge's pick"} · switch ▾</button>}</> : undefined; })() : undefined}
         extra={solo ? undefined : humansSwitch} who={solo ? undefined : <><ThreadWho thread={thread} list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={ctx}
           room={state.who ? state.who[thread] || {} : undefined} fallback={state.who_default} host={state.host} main={state.main} /></>}>
         <Feed list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={docked ? { ...ctx, rows: true } : ctx} working={state.working || {}} away={state.unreachable} divider={chatsHome ? undefined : (replies.get(thread) || []).length} stick={stickThread} place={thread} humans={humansOn} flip={flipFeed} />

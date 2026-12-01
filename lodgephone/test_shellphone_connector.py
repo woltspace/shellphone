@@ -255,6 +255,23 @@ class ConnectorTest(unittest.TestCase):
         self.assertEqual(self.client.events[-1][0], "message")
         self.assertNotIn("reply_to", self.client.events[-1][3])
 
+    def test_a_line_from_another_session_does_not_rename_the_chats_session(self):
+        foot = lambda ses: "\n\n---" + self.sc.FOOTER + f"\nhttps://lodge.example/tui?session={ses}"
+        send = lambda n, ses: self.run_(self.sc.on_send({"id": n, "route": {"chat_id": "softie"}, "method": "message",
+                                                         "text": "🦝 softie: hi" + foot(ses)}))
+        send("a1", "softie-old-one-abc123")  # no session known yet: the first one to speak is taken as the chat's
+        self.assertEqual(self.room.posts[-1][1]["meta"], {"session": "softie-old-one-abc123", "via": "notify (message)"})
+        send("a2", "softie-new-one-def456")  # another session of the wolt writes here: the owner's next message still reaches the old one
+        body = self.room.posts[-1][1]
+        self.assertEqual(body["meta"], {"session": "softie-old-one-abc123", "from": "softie-new-one-def456", "via": "notify (message)"})
+        self.assertEqual(body["terminal"], "https://lodge.example/tui?session=softie-old-one-abc123")
+        self.assertEqual(self.sc.STATE["softie"]["session"], "softie-old-one-abc123")
+        # the lodge's own word moves it
+        self.sc.tunnel = lambda: "https://lodge.example"
+        self.run_(self.sc.on_say({"route": {"chat_id": "softie"}, "reply": wire.reply_to_wire(Reply("🪵 now talking to 🦝 softie (softie-new-one-def456)\nyour next message goes there."))}))
+        send("a3", "softie-new-one-def456")
+        self.assertEqual(self.room.posts[-1][1]["meta"], {"session": "softie-new-one-def456", "via": "notify (message)"})
+
     def test_notify_lands_in_the_wolts_own_chat(self):
         text = "🦝 UXwolt: done!" + "\n\n---" + self.sc.FOOTER + "\nhttps://lodge.example/tui?session=UXwolt-sly-den-eaaf70"
         got = self.run_(self.sc.on_send({"id": "s1", "route": {"chat_id": "x"}, "method": "message", "text": text}))

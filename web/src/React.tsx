@@ -206,7 +206,7 @@ function InfoSheet({ m, onClose }: { m: Msg; onClose: () => void }) {
   }, []);
   const rows: [string, string][] = [
     ["from", m.kind === "wolt" ? m.wolt || "" : m.email || ""], ["at", new Date(m.at * 1000).toLocaleString()],
-    ["session", m.meta?.session || ""],
+    ["session", m.meta?.from || m.meta?.session || ""], ["this chat talks to", m.meta?.from ? m.meta?.session || "" : ""],
   ];
   return <div role="dialog" aria-label="Message info" className="fixed inset-0 z-[3100] flex items-end [@media(min-width:900px)]:items-center justify-center animate-[fadein_.15s_ease-out]"
     onClick={(e) => { e.stopPropagation(); onClose(); }} onTouchStart={(e) => e.stopPropagation()} onTouchEnd={(e) => e.stopPropagation()}>

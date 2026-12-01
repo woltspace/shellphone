@@ -154,6 +154,13 @@ function SessionNote({ m }: { m: Msg }) {
   </div>;
 }
 
+// a lodge phone: this line came from another session of the wolt than the one this chat talks to. Said on the line,
+// because an answer typed under it goes to the chat's session, not to the one that wrote this
+function OtherSession({ m }: { m: Msg }) {
+  const ses = m.meta?.from || "", short = m.wolt ? ses.replace(`${m.wolt}-`, "").replace(/-[0-9a-f]{6}$/, "") : ses;
+  return <div title={ses} className="mt-1 font-mono text-[10.5px] text-dim">from another session: {short} · your reply goes to this chat's session</div>;
+}
+
 export function Message({ m, ctx, firstOfRun, footer, wallpaper }: { m: Msg; ctx: Ctx; firstOfRun: boolean; footer?: ReactNode; wallpaper?: CSSProperties }) {
   if (m.kind === "activity" && m.activity) return <Activity m={m} ctx={ctx} />;
   if (m.kind === "wolt" && m.meta?.note) return <SessionNote m={m} />;
@@ -184,6 +191,7 @@ export function Message({ m, ctx, firstOfRun, footer, wallpaper }: { m: Msg; ctx
           {m.pending && m.files?.length && !m.audio ? <div className="h-5 leading-5 mb-1 text-xs text-dim flex items-center gap-1.5 animate-[pulse-soft_1.4s_ease-in-out_infinite]"><i className="w-[11px] h-[11px] border-2 border-line border-t-acc rounded-full animate-spin" />{m.progress || "sending"}</div> : null}
           {m.audio ? <div className="min-w-[260px]"><Voice m={m} ctx={ctx} /></div> : m.text ? <div className="text-[14.5px] leading-[1.45] whitespace-pre-wrap break-words [overflow-wrap:anywhere]"><Words text={m.text} ctx={ctx} /></div> : null}
           {m.failed && !m.audio && <Unsent m={m} ctx={ctx} />}
+          {m.meta?.from && <OtherSession m={m} />}
           <Card msg={m} all={ctx.all} />
           {m.page && <PageInline m={m} ctx={ctx} />}
           {!human && ctx.showTerminal && <button type="button" data-tap onClick={(e) => { e.stopPropagation(); ctx.showTerminal!(m.wolt!); }}
@@ -213,7 +221,8 @@ export function Message({ m, ctx, firstOfRun, footer, wallpaper }: { m: Msg; ctx
         {m.files?.length ? relayRoom ? <div className="font-mono text-xs text-dim mb-1">[{m.files.length === 1 ? "a file" : m.files.length + " files"}, not shown in this room yet]</div> : <Files m={m} ctx={ctx} /> : null}
         {m.audio ? <Voice m={m} ctx={ctx} /> : m.text ? <div className="text-[15px] leading-snug whitespace-pre-wrap break-words [overflow-wrap:anywhere]"><Words text={m.text} ctx={ctx} /></div> : null}
         {m.failed && !m.audio && <Unsent m={m} ctx={ctx} />}
-        <Card msg={m} all={ctx.all} />
+        {m.meta?.from && <OtherSession m={m} />}
+          <Card msg={m} all={ctx.all} />
         {m.page && <PageInline m={m} ctx={ctx} />}
         {!human && ctx.showTerminal && <button type="button" data-tap onClick={(e) => { e.stopPropagation(); ctx.showTerminal!(m.wolt!); }}
           className="mt-1 inline-flex items-center gap-1 rounded-md border px-1.5 py-px font-mono text-[11px] cursor-pointer bg-transparent"
