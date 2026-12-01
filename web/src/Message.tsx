@@ -159,13 +159,16 @@ function SessionNote({ m }: { m: Msg }) {
 function OtherSession({ m }: { m: Msg }) {
   const ses = m.meta?.from || "", short = m.wolt ? ses.replace(`${m.wolt}-`, "").replace(/-[0-9a-f]{6}$/, "") : ses;
   // the chat's own session isn't known yet (the lodge hasn't said): then only who wrote this, no claim about a reply
-  return <div title={ses} className="mt-1 font-mono text-[10.5px] text-dim">{m.meta?.session ? `from another session: ${short} · your reply goes to this chat's session` : `from session: ${short}`}</div>;
+  if (!m.meta?.session) return null;  // the chat's own session isn't known: the bubble names who wrote it, nothing more to say
+  return <div title={ses} className="mt-1 font-mono text-[10.5px] text-dim">another session ({short}) · your reply goes to this chat's session</div>;
 }
 
 export function Message({ m, ctx, firstOfRun, footer, wallpaper }: { m: Msg; ctx: Ctx; firstOfRun: boolean; footer?: ReactNode; wallpaper?: CSSProperties }) {
   if (m.kind === "activity" && m.activity) return <Activity m={m} ctx={ctx} />;
   if (m.kind === "wolt" && m.meta?.note) return <SessionNote m={m} />;
   const human = m.kind === "human", mine = human && m.email === ctx.me;
+  // a lodge phone: which session of the wolt wrote this, small, beside the time (its full name on hover or in Info)
+  const wrote = !human ? m.meta?.from || m.meta?.session || "" : "", wroteShort = m.wolt ? wrote.replace(`${m.wolt}-`, "").replace(/-[0-9a-f]{6}$/, "") : wrote;
   const owner = human ? m.email : m.owner, who = ctx.person(owner);
   const name = human ? who.name : `${m.wolt} · ${owner === ctx.me ? "yours" : who.name + "'s"}`;
   const avatar = human ? personAvatar(who.name, who.color, worn.people[m.email!]) : woltFace(m.wolt, m.creature);
@@ -199,6 +202,7 @@ export function Message({ m, ctx, firstOfRun, footer, wallpaper }: { m: Msg; ctx
             className="mt-1 inline-flex items-center gap-1 rounded-md border px-1.5 py-px font-mono text-[11px] cursor-pointer bg-transparent"
             style={{ color: voice, borderColor: mix(voice, "#ffffff", 0.6) }}>▸ {m.wolt}'s terminal</button>}
           <div className="flex justify-end items-center gap-1 -mb-0.5 font-mono text-[10px] text-dim">
+            {wroteShort && <span title={wrote} className="truncate max-w-[60%]">{wroteShort} ·</span>}
             {time(m.at)}
             {readers.length > 0 && <span className="inline-flex gap-px" title={"Read by " + readers.join(", ")}>
               {readers.map((r) => { const w = ctx.wolts.find((x) => x.wolt === r); return <img key={r} alt={r} className="pixel w-[15px] h-[15px]" src={woltFace(r, w?.creature)} />; })}</span>}
@@ -229,6 +233,7 @@ export function Message({ m, ctx, firstOfRun, footer, wallpaper }: { m: Msg; ctx
           className="mt-1 inline-flex items-center gap-1 rounded-md border px-1.5 py-px font-mono text-[11px] cursor-pointer bg-transparent"
           style={{ color: woltColor(m.wolt, ctx.wolts), borderColor: mix(woltColor(m.wolt, ctx.wolts), "#ffffff", 0.6) }}>▸ {m.wolt}'s terminal</button>}
         <div className="flex justify-end items-center gap-1 mt-0.5 font-mono text-[10px] text-dim">
+          {wroteShort && <span title={wrote} className="truncate max-w-[60%]">{wroteShort} ·</span>}
           {time(m.at)}
           {readers.length > 0 && <span className="inline-flex gap-px" title={"Read by " + readers.join(", ")}>
             {readers.map((r) => { const w = ctx.wolts.find((x) => x.wolt === r); return <img key={r} alt={r} className="pixel w-[15px] h-[15px]" src={woltFace(r, w?.creature)} />; })}

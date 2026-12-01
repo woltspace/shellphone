@@ -84,3 +84,12 @@ test('unserializable and oversized frame changes are dropped without spending th
   for (const op of [1n, cycle, undefined, 'x'.repeat(5000)]) assert.equal(accept(op), null);
   for (let i = 0; i < 5; i++) assert.ok(accept({ i }));
 });
+
+test("a board's answer is plain words of a sane length, and nothing else is one", async () => {
+  const { sayOf } = await import("../src/pages.js");
+  assert.equal(sayOf({ type: "say", text: "  Deploy  " }), "Deploy");
+  assert.equal(sayOf({ type: "say", text: "↩ Ship it?\nYes" }), "↩ Ship it?\nYes");  // a quoted question keeps its line break
+  assert.equal(sayOf({ type: "say", text: "a\u0000b\u0007c" }), "abc");
+  for (const bad of [null, {}, { type: "link", text: "x" }, { type: "say" }, { type: "say", text: 5 }, { type: "say", text: "   " }, { type: "say", text: "x".repeat(501) }])
+    assert.equal(sayOf(bad), "");
+});
