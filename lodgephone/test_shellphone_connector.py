@@ -455,6 +455,83 @@ class GroupTest(unittest.TestCase):
         self.polls()
         self.assertEqual(self.client.events, [])
 
+    def wolt_says(self, **m):
+        self.room.say(kind="wolt", **m)
+
+    def test_a_wolt_wakes_the_members_the_room_says_it_asks(self):
+        self.client.welcome = {"features": ["from_wolt"]}
+        self.say(id="t1", text="build it together", picked=True)
+        self.polls()
+        del self.client.events[:]
+        self.wolt_says(wolt="softie", thread="t1", id="w1", text="@UXwolt your turn", asks=["UXwolt"])
+        self.polls(); self.polls()
+        b = "g_0123456789_UXwolt"
+        self.assertEqual([(k, c) for k, c, _ in self.sent()], [("command", b), ("message", b)])  # once, though both pollers saw it
+        self.assertEqual(self.client.ids[-1], f"shellphone:{b}:w1:msg")
+        kind, route, sender, body = self.client.events[1]
+        self.assertEqual((sender, body["from_wolt"]), ("owner@example.com", "softie"))  # this person's chat, the wolt's words
+        self.assertNotIn("from_wolt", self.client.events[0][3])  # the pick is the connector's own, not the wolt's
+        head, _, said = body["text"].rpartition("\n---\n")
+        self.assertIn("you: build it together", head)  # what it missed, quoted
+        self.assertEqual(said, "@UXwolt your turn")
+
+    def test_a_person_s_message_is_never_handed_in_as_a_wolts(self):
+        self.client.welcome = {"features": ["from_wolt"]}
+        self.say(id="t1", text="@UXwolt hello", picked=True, wolt="softie", asks=["softie"])
+        self.polls()
+        self.assertTrue(self.client.events and all("from_wolt" not in b for _, _, _, b in self.client.events))
+
+    def test_a_wolts_words_alone_wake_nobody(self):
+        """Who a wolt wakes is the room's word (asks), never read from its text here, and only in a group it is in."""
+        self.client.welcome = {"features": ["from_wolt"]}
+        self.wolt_says(wolt="softie", thread="t1", id="w1", text="@UXwolt your turn")  # the room didn't say it asks anyone
+        self.wolt_says(wolt="softie", thread="t1", id="w2", text="@UXwolt", asks=["softie", "astre", 7])  # itself, an outsider, junk
+        self.wolt_says(wolt="astre", thread="t1", id="w3", text="@softie hi", asks=["softie"])  # not a member
+        self.wolt_says(wolt="softie", id="w4", text="@UXwolt hi", asks=["UXwolt"])  # not in a group: the main chat
+        self.wolt_says(wolt="softie", thread="dm1", id="w5", text="@UXwolt hi", asks=["UXwolt"])  # nor in a plain chat
+        self.wolt_says(wolt="softie", thread="t1", id="w6", text="  ", asks=["UXwolt"])  # no words
+        self.polls()
+        self.assertEqual(self.client.events, [])
+        self.room.groups[0]["closed"] = True
+        self.wolt_says(wolt="softie", thread="t1", id="w7", text="@UXwolt hi", asks=["UXwolt"])
+        self.polls()
+        self.assertEqual((self.client.events, self.room.posts), ([], []))
+
+    def test_a_command_from_a_wolt_goes_as_its_words(self):
+        self.client.welcome = {"features": ["from_wolt"]}
+        self.wolt_says(wolt="softie", thread="t1", id="w1", text="/new @UXwolt", asks=["UXwolt"])
+        self.polls()
+        self.assertEqual([k for k, _, _ in self.sent()], ["command", "message"])  # the pick, then words: never /new
+        self.assertEqual(self.client.events[0][3], {"name": "wolt", "args": ["UXwolt"]})
+        self.assertEqual(self.client.events[1][3]["from_wolt"], "softie")
+
+    def test_a_lodge_that_cant_name_a_wolt_is_sent_nothing_and_the_group_is_told_once(self):
+        for i in (1, 2):
+            self.wolt_says(wolt="softie", thread="t1", id=f"w{i}", text="@UXwolt your turn", asks=["UXwolt"])
+            self.polls()
+        self.assertEqual(self.client.events, [])
+        told = [p for p in self.room.posts if "wakes nobody here" in p[1]["text"]]
+        self.assertEqual((len(told), told[0][1]["thread"]), (1, "t1"))
+
+    def test_a_wake_planned_for_a_lodge_that_then_cant_name_wolts_is_dropped(self):
+        self.client.welcome = {"features": ["from_wolt"]}
+        self.client.answers = ["accepted", "failed"]  # the pick goes through, the words must be tried again
+        self.wolt_says(wolt="softie", thread="t1", id="w1", text="@UXwolt your turn", asks=["UXwolt"])
+        self.polls()
+        self.client.welcome = {}  # the lodge came back older
+        sent = len(self.client.events)
+        self.run_(self.sc.run_plan("w1"))
+        self.assertEqual(len(self.client.events), sent)
+        self.assertTrue(self.sc.PLANS["w1"]["done"])
+
+    def test_wolts_past_their_cap_wake_nobody_and_the_group_is_told_once(self):
+        self.client.welcome = {"features": ["from_wolt"]}
+        self.wolt_says(wolt="softie", thread="t1", id="w1", text="@UXwolt again", capped=True)
+        self.polls(); self.polls()
+        self.assertEqual(self.client.events, [])
+        told = [p for p in self.room.posts if "since you last wrote" in p[1]["text"]]
+        self.assertEqual((len(told), told[0][1]["thread"]), (1, "t1"))
+
     def test_context_is_between_the_last_turn_and_this_message_and_words_go_once(self):
         self.say(id="t1", text="first", picked=True)
         self.polls()

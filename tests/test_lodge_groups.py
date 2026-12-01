@@ -76,7 +76,8 @@ class LodgeGroups(unittest.TestCase):
         self.assertEqual(self.said(t, "@astre_extra please"), [])  # not a member: the connector hands it to nobody
         self.assertEqual(self.said(t, "@astre and @outsider"), [])
         self.assertEqual(self.said(t, "@astre and @softie both"), ["astre", "softie"])
-        self.assertEqual(self.said(t, "@astre look", kind="wolt", wolt="softie", owner="me@example.com"), [])  # a wolt asks nobody
+        self.assertEqual(self.said(t, "astre, look", kind="wolt", wolt="softie", owner="me@example.com"), [])  # no @: a wolt wakes nobody
+        self.assertEqual(self.said(t, "@astre look", kind="wolt", wolt="softie", owner="me@example.com"), ["astre"])
         with self.r.tx() as c:
             c.execute("update groups set closed = 1 where thread = ?", (t,))
         self.assertEqual(self.said(t, "@astre still there?"), [])
@@ -104,6 +105,71 @@ class LodgeGroups(unittest.TestCase):
             self.assertEqual(self.r.group_targets(text, g), theirs["targets_of"](text, g)[0], text)
         gone = {**g, "lead": "becky"}  # a lead that isn't a member: nobody
         self.assertEqual(self.r.group_targets("hi", gone), theirs["targets_of"]("hi", gone)[0])
+
+    def wolt_says(self, thread, wolt, text, **kw):
+        return self.r.append(**{"kind": "wolt", "wolt": wolt, "owner": "me@example.com", "text": text, "thread": thread, **kw})
+
+    def test_a_wolt_wakes_the_members_it_names_and_nobody_else(self):
+        t = self.start("softie", "astre", "UXwolt")["id"]
+        woke = lambda wolt, text, **kw: self.wolt_says(t, wolt, text, **kw).get("asks")
+        self.assertEqual(woke("softie", "@astre your turn"), ["astre"])
+        self.assertEqual(woke("softie", "@astre and @uxwolt, and me @softie"), ["astre", "UXwolt"])  # never itself
+        self.assertIsNone(woke("softie", "astre, your turn"))  # no @: nobody, the lead neither
+        self.assertIsNone(woke("astre", "done"))
+        self.assertIsNone(woke("softie", "@softie note to self"))
+        self.assertIsNone(woke("softie", "@astre and @becky"))  # someone outside: nobody, as for a person's message
+        self.assertIsNone(woke("softie", "write `@astre` to reach her"))
+        self.assertIsNone(woke("softie", "> @astre said so"))
+        self.assertIsNone(woke("becky", "@astre hello"))  # not a member (the room refuses its post anyway)
+        self.assertEqual(woke("softie", "@astre", asks=["UXwolt"], capped=True), ["astre"])  # never the caller's word
+        self.assertIsNone(self.wolt_says(t, "softie", "plain", asks=["astre"]).get("asks"))
+        with self.r.tx() as c:
+            c.execute("update wolts set paused = 1 where wolt = 'astre'")
+        self.assertEqual(woke("softie", "@astre and @UXwolt"), ["UXwolt"])  # a paused wolt hears nothing
+        with self.r.tx() as c:
+            c.execute("update wolts set paused = 0 where wolt = 'astre'")
+            c.execute("update groups set closed = 1 where thread = ?", (t,))
+        self.assertIsNone(woke("softie", "@astre still there?"))
+
+    def test_a_wolt_wakes_nobody_outside_a_group(self):
+        m = self.r.append(kind="human", email="me@example.com", text="hi softie")
+        self.assertNotIn("asks", self.r.append(kind="wolt", wolt="softie", owner="me@example.com", text="@astre look"))
+        self.assertNotIn("asks", self.wolt_says(m["id"], "softie", "@astre look"))
+        self.assertNotIn("asks", self.r.append(kind="human", email="me@example.com", text="@astre", thread=self.start("softie", "astre")["id"]))
+
+    def test_wolts_wake_each_other_only_so_often_until_their_person_writes(self):
+        t = self.start("softie", "astre", "UXwolt")["id"]
+        woke = lambda wolt, text: (lambda m: m.get("asks") or ("capped" if m.get("capped") else None))(self.wolt_says(t, wolt, text))
+        for i in range(self.r.GROUP_WAKES - 3):
+            a, b = ("softie", "astre") if i % 2 else ("astre", "softie")
+            self.assertEqual(woke(a, f"@{b} over to you"), [b])
+            self.assertIsNone(woke(a, "and a line that wakes nobody"))  # doesn't count
+        self.assertEqual(woke("softie", "@astre and @UXwolt both"), ["astre", "UXwolt"])  # each wolt woken counts: one left
+        self.assertEqual(woke("softie", "@astre and @UXwolt again"), "capped")  # two don't fit: neither is woken
+        self.assertEqual(woke("softie", "@astre the last one"), ["astre"])
+        self.assertEqual(woke("astre", "@softie one too many"), "capped")
+        other = self.start("softie", "astre")["id"]  # another group counts for itself
+        self.assertEqual(self.wolt_says(other, "softie", "@astre here?").get("asks"), ["astre"])
+        self.r.append(kind="human", email="me@example.com", text="go on", thread=t)
+        self.assertEqual(woke("softie", "@astre once more"), ["astre"])
+
+    def test_wolts_posting_at_the_same_moment_cant_pass_the_cap(self):
+        import threading
+        t, r = self.start("softie", "astre")["id"], self.r
+        gate, out = threading.Barrier(16), []
+
+        def post(i):
+            try:
+                gate.wait(timeout=2)
+            except threading.BrokenBarrierError:
+                pass
+            a, b = ("softie", "astre") if i % 2 else ("astre", "softie")
+            out.append(self.wolt_says(t, a, f"@{b} go"))
+        ts = [threading.Thread(target=post, args=(i,)) for i in range(16)]
+        [x.start() for x in ts]; [x.join() for x in ts]
+        self.assertEqual((sum(1 for m in out if m.get("asks")), sum(1 for m in out if m.get("capped"))), (r.GROUP_WAKES, 6))
+        stored = [m for m in r.messages() if m.get("thread") == t]  # what was kept says the same
+        self.assertEqual(sum(len(m.get("asks") or []) for m in stored), r.GROUP_WAKES)
 
     def test_ids_are_never_reused(self):
         a, b = self.start("astre", "softie"), self.start("softie", "becky")

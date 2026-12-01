@@ -324,6 +324,8 @@ async def plan(wolt: str, m: dict) -> dict:
     base = {"mid": m["id"], "n": m.get("n", 0), "gid": g["gid"] if g else "", "events": [], "done": True}
     if not g or g.get("closed"):
         return {**base, "skip": "closed"}
+    if m.get("kind") == "wolt":
+        return await wolt_plan(wolt, m, g, base)
     who = str(m.get("email") or "").lower()
     if not owners() or who not in owners() or who != HOST["email"]:
         logger.info("Ignoring a group message: not the owner")
@@ -360,6 +362,40 @@ async def plan(wolt: str, m: dict) -> dict:
                 missing.append(str(f.get("name") or "a file"))
     partial = f"{', '.join(missing)[:200]} couldn't be passed on (gone or too big)." if missing else ""
     return {**base, "events": events, "done": not events, "sender": who, **({"partial": partial, "by": wolt} if partial else {})}
+
+
+def lodge_names_wolts() -> bool:
+    """Whether this lodge can hand a turn in as a wolt's (an event's body.from_wolt: the turn then says which wolt wrote
+    it, and can't be a command). A lodge that can't would read it as its person's: such a lodge is sent nothing."""
+    return "from_wolt" in ((getattr(CLIENT, "welcome", None) or {}).get("features") or [])
+
+
+async def wolt_plan(wolt: str, m: dict, g: dict, base: dict) -> dict:
+    """A member wolt's message that wakes other members. Who it wakes is the room's word ("asks", worked out as the
+    message was stored: the members it @names, capped between a person's messages), never read from its text here.
+    Words only: no commands, no files. It is this person's chat, so it goes in under the room's host, but as the wolt's
+    (body.from_wolt): the lodge heads the turn with the wolt's name, never as the person's."""
+    author = str(m.get("wolt") or "")
+    if author not in g.get("members", []) or not HOST["email"] or HOST["email"] not in owners():
+        return {**base, "skip": "not a member's"}
+    by = author if author in KEYS else wolt
+    if m.get("capped"):
+        return {**base, "error": "The wolts here have woken each other enough since you last wrote: this one woke nobody. Write here and they go on.", "by": by}
+    asked = m.get("asks") if isinstance(m.get("asks"), list) else []
+    targets = [t for t in dict.fromkeys(asked) if isinstance(t, str) and t != author and t in g["members"] and t in KEYS]
+    text = str(m.get("text") or "").strip()
+    if not targets or not text:
+        return {**base, "skip": "wakes nobody"}
+    if not lodge_names_wolts():
+        notice(f"unnamed:{g['gid']}", group_chat(g["gid"], by), "This lodge can't yet pass a wolt's words on as that wolt's, so a wolt's @ wakes nobody here. Yours still does.")
+        return {**base, "skip": "the lodge can't name a wolt"}
+    events = []
+    for t in targets:
+        chat = group_chat(g["gid"], t)
+        add_pick(events, chat, t)
+        body = {"text": (await context_for(t, g, m, chat) + "\n---\n" + text)[-wire.MAX_TEXT:], "from_wolt": author}
+        events.append({"id": f"{NAME}:{chat}:{m['id']}:msg", "chat": chat, "kind": "message", "body": body, "status": "new", "tries": 0})
+    return {**base, "events": events, "done": False, "sender": HOST["email"]}
 
 
 def add_pick(events: list, chat: str, wolt: str) -> None:
@@ -415,6 +451,10 @@ async def run_plan(mid: str) -> None:
         wolt, gid = split_chat(chat)
         g = GROUPS.get(gid)
         if not wolt or not g or g.get("closed") or wolt not in g.get("members", []):
+            ev["status"] = "cancelled"
+            blocked.setdefault(chat, "cancelled")
+            continue
+        if ev["body"].get("from_wolt") and not lodge_names_wolts():  # never to a lodge that would read it as the person's
             ev["status"] = "cancelled"
             blocked.setdefault(chat, "cancelled")
             continue
@@ -532,14 +572,18 @@ async def poll(wolt: str) -> None:
 
 
 async def take(wolt: str, m: dict, allowed: set[str]) -> None:
-    if m.get("kind") != "human":
-        return  # unheard, other wolts, activity, reactions: not for the lodge
+    if m.get("kind") == "wolt" and not (m.get("thread") and (m.get("asks") or m.get("capped"))):
+        return  # a wolt's message that wakes nobody (nearly all of them)
+    if m.get("kind") not in ("human", "wolt"):
+        return  # unheard, activity, reactions: not for the lodge
     tid = m.get("thread") or m["id"]
     if tid not in THREADS and tid not in ROOTS:
         await refresh_groups(wolt)  # a chat this connector hasn't placed yet may be a group
     if tid in THREADS:  # a group: planned once for all its wolts, never handed to a DM
         await group_message(wolt, m)
         return
+    if m.get("kind") != "human":
+        return  # a wolt wakes another only in a group
     if ROOTS.get(m.get("thread") or "", wolt) != wolt:
         return  # another wolt's chat: one chat, one wolt (the room's main wolt hears every chat)
     who = str(m.get("email") or "").lower()

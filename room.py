@@ -243,9 +243,13 @@ def append(who=None, group=None, **fields):
     Set in the same step as the message, so an agent picked for a new chat already hears its first message."""
     if who:
         fields = {**fields, "picked": True}  # its agents were picked with it: see hears_main
-    m = {"id": uuid.uuid4().hex, "at": time.time(), **fields}
-    rest = {k: v for k, v in fields.items() if k != "kind"}
+    fields = {k: v for k, v in fields.items() if k not in ("asks", "capped")}  # the room's own words, below
     with tx() as c:
+        fields = {**fields, **wolt_asks(c, fields)}
+        for wolt in fields.get("asks") or []:  # they show working the moment it lands, as for a person's @
+            set_working(c, wolt, ASKED_FOR, fields["thread"])
+        m = {"id": uuid.uuid4().hex, "at": time.time(), **fields}
+        rest = {k: v for k, v in fields.items() if k != "kind"}
         n = c.execute("insert into messages (id, at, kind, data) values (?, ?, ?, ?)", (m["id"], m["at"], fields["kind"], json.dumps(rest))).lastrowid
         for wolt, state in (who or {}).items():
             c.execute("insert or replace into thread_who values (?, ?, ?)", (m["id"], wolt, state))
@@ -276,9 +280,9 @@ def asks(m, wolt, owner):
         m.get("kind") == "human" and canon(m.get("email") or "") == canon(owner) and bool(re.search(rf"\b{re.escape(wolt)}\b", low)))
 
 
-def group_targets(text, g):
-    """Who a group message is for: the members it @names, else the lead; nobody when it @names someone who isn't in
-    the group. The lodge connector decides this when it hands the message over (its targets_of): this reads the text the
+def group_targets(text, g, lead=True):
+    """Who a group message is for: the members it @names, else the lead (lead=False: else nobody); nobody when it
+    @names someone who isn't in the group. The lodge connector decides this when it hands the message over (its targets_of): this reads the text the
     same way (whole handles, no code, no quoted lines), and tests/test_lodge_groups.py holds the two together."""
     members = {w.lower(): w for w in g["members"]}
     text = re.sub(r"`[^`\n]*`", " ", re.sub(r"```.*?(```|$)", " ", text or "", flags=re.S))
@@ -286,13 +290,39 @@ def group_targets(text, g):
     named = [n.rstrip(".").lower() for n in re.findall(r"(?<![A-Za-z0-9_.@-])@([A-Za-z0-9][A-Za-z0-9_.-]*)", text)]
     if any(n not in members for n in named):
         return []
-    return list(dict.fromkeys(members[n] for n in named)) or [w for w in g["members"] if w == g["lead"]]
+    return list(dict.fromkeys(members[n] for n in named)) or ([w for w in g["members"] if w == g["lead"]] if lead else [])
+
+
+GROUP_WAKES = 10  # wolts woken by wolts in a group, after a person's last message there: then it waits for the person
+
+
+def wolt_asks(c, fields):
+    """A wolt's message in its group wakes the members it @names: {"asks": [wolts]}, or {} (most messages: no @, wakes
+    nobody), or {"capped": True} when that would be more than GROUP_WAKES wolts woken by wolts since a person last
+    wrote there (each wolt woken counts; one that doesn't all fit wakes nobody). Worked out here, once, in the step that
+    stores the message: the connector hands it to exactly these, and a wolt can't set it."""
+    g = group_of(fields.get("thread"), c) if fields.get("kind") == "wolt" else None
+    if not g or g["closed"] or fields.get("wolt") not in g["members"]:
+        return {}
+    paused = {row["wolt"] for row in c.execute("select wolt from wolts where paused").fetchall()}
+    to = [w for w in group_targets(fields.get("text"), g, lead=False) if w != fields["wolt"] and w not in paused]
+    if not to:
+        return {}
+    woke = 0
+    for row in c.execute("select kind, data from messages where json_extract(data, '$.thread') = ? and kind in ('human', 'wolt') order by n desc", (g["thread"],)):
+        if row["kind"] == "human":
+            break
+        woke += len(json.loads(row["data"]).get("asks") or [])
+    return {"capped": True} if woke + len(to) > GROUP_WAKES else {"asks": to}
 
 
 def group_asks(m, wolt, g):
-    """Whether a group's message is for this wolt. Only a person's message is for anyone; the other members read along
-    but are handed nothing, so they must not show working."""
-    return bool(g) and not g["closed"] and m.get("kind") == "human" and wolt in group_targets(m.get("text"), g)
+    """Whether a group's message is for this wolt: a person's, by who it names (group_targets); a wolt's, by what the
+    room worked out when it was said (wolt_asks). The other members read along but are handed nothing, so they must not
+    show working."""
+    if not g or g["closed"]:
+        return False
+    return wolt in (group_targets(m.get("text"), g) if m.get("kind") == "human" else (m.get("asks") or []) if m.get("kind") == "wolt" else [])
 
 
 def tagged(m, wolt):
