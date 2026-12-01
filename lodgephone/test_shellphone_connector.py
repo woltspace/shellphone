@@ -584,3 +584,22 @@ class GroupTest(unittest.TestCase):
         self.assertTrue(self.sc.targets_of("@softie_extra please", g)[1])
         self.assertEqual(self.sc.targets_of("thanks @softie.", g), (["softie"], ""))
         self.assertEqual(self.sc.targets_of("ask @UXwolt, then @softie!", g)[0], ["UXwolt", "softie"])
+
+    def test_a_line_owed_to_the_group_waits_until_the_room_takes_it_even_over_a_restart(self):
+        url = "files/" + "c" * 32 + ".png"
+        self.client.answers = ["failed"]  # the pick doesn't go yet: nothing may claim the rest went
+        self.say(id="t1", text="see", files=[{"url": url, "name": "gone.png"}], picked=True)
+        real = self.sc.post
+        async def down(*a, **kw):
+            raise urllib.error.URLError("room busy")
+        self.sc.post = down
+        self.run_(self.sc.poll("softie"))
+        self.assertIn("partial:t1", self.sc.NOTICES)
+        self.sc.save(); self.sc.STATE.clear(); self.sc.PLANS.clear(); self.sc.NOTICES.clear(); self.sc.SAID.clear(); self.sc.load()
+        self.assertIn("partial:t1", self.sc.NOTICES)  # survived the restart
+        self.sc.post = real
+        self.run_(self.sc.retry_plans())
+        said = [p[1]["text"] for p in self.room.posts if "gone.png" in p[1]["text"]]
+        self.assertEqual(said, ["gone.png couldn't be passed on (gone or too big)."])  # once, and no claim about the rest
+        self.run_(self.sc.retry_plans()); self.polls()
+        self.assertEqual(len([p for p in self.room.posts if "gone.png" in p[1]["text"]]), 1)

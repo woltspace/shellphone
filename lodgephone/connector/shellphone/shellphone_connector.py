@@ -64,6 +64,10 @@ HOST = {"email": ""}           # the room's host, as the room says (only the hos
 EVENTS: dict[str, str] = {}
 # Each group message, planned once and frozen: room message id -> {events: [...], error, done}.
 PLANS: dict[str, dict] = {}
+# Lines the connector owes a group (an error, a file that couldn't go), kept until the room has taken them: key ->
+# {chat, text}. SAID: keys already posted, so a replay never queues one again.
+NOTICES: dict[str, dict] = {}
+SAID: dict[str, bool] = {}
 PLANNING: set[str] = set()     # being planned right now (one poller plans a message; the others wait for its plan)
 CONTEXT_MSGS, CONTEXT_BYTES, MAX_TRIES = 20, 4000, 5
 
@@ -84,6 +88,8 @@ def load() -> None:
         ROOTS.update(saved.pop("*roots", {}))
         EVENTS.update(saved.pop("*events", {}))
         PLANS.update(saved.pop("*plans", {}))
+        NOTICES.update(saved.pop("*notices", {}))
+        SAID.update(saved.pop("*said", {}))
         STATE.update(saved)
 
 
@@ -92,6 +98,7 @@ def save() -> None:
     tmp.write_text(json.dumps({**{w: {k: v for k, v in s.items() if k != "choices"} for w, s in STATE.items()},
                                "*roots": dict(list(ROOTS.items())[-2000:]),
                                "*events": dict(list(EVENTS.items())[-5000:]),
+                               "*notices": NOTICES, "*said": dict(list(SAID.items())[-3000:]),
                                "*plans": {k: v for k, v in PLANS.items() if not v.get("done") or k in recent_done()}}))
     tmp.replace(DATA_DIR / "state.json")
     for old in list(EVENTS)[:-5000]:  # an evicted event: a late edit/ack for it is dropped, never guessed
@@ -296,21 +303,18 @@ async def group_message(wolt: str, m: dict) -> None:
     if mid not in PLANS and mid not in PLANNING:
         PLANNING.add(mid)  # set before the first await: a second poller seeing it now waits for this plan
         try:
-            PLANS[mid] = await plan(wolt, m)
-            save()
+            made = await plan(wolt, m)
+            PLANS[mid] = made
+            if made.get("error"):
+                notice(f"error:{mid}", group_chat(made["gid"], made["by"]), made["error"])
+            if made.get("partial"):
+                notice(f"partial:{mid}", group_chat(made["gid"], made["by"]), made["partial"])
+            save()  # the plan and what it owes the group, saved together
         finally:
             PLANNING.discard(mid)
-        if PLANS[mid].get("error"):
-            await group_error(PLANS[mid])
-        if PLANS[mid].get("partial") and not PLANS[mid].get("partial_told"):
-            PLANS[mid]["partial_told"] = True
-            save()
-            try:
-                await post(group_chat(PLANS[mid]["gid"], PLANS[mid]["by"]), PLANS[mid]["partial"], meta={"via": "lodge phone"})
-            except (urllib.error.URLError, OSError, ValueError, NoChat) as exc:
-                logger.warning("couldn't say a partial send: %s", exc)
     if mid in PLANS:
         await run_plan(mid)
+    await flush_notices()
 
 
 async def plan(wolt: str, m: dict) -> dict:
@@ -354,7 +358,7 @@ async def plan(wolt: str, m: dict) -> dict:
                 add(chat, "attachment", body, f"f{i}")
             elif str(f.get("name") or "a file") not in missing:
                 missing.append(str(f.get("name") or "a file"))
-    partial = f"{', '.join(missing)[:200]} couldn't be passed on (gone or too big): the rest went." if missing else ""
+    partial = f"{', '.join(missing)[:200]} couldn't be passed on (gone or too big)." if missing else ""
     return {**base, "events": events, "done": not events, "sender": who, **({"partial": partial, "by": wolt} if partial else {})}
 
 
@@ -442,28 +446,42 @@ async def run_plan(mid: str) -> None:
         p["done"] = True
         lost = sorted({split_chat(ev["chat"])[0] for ev in p["events"] if ev["status"] == "gave_up"} - {""})
         if lost:
-            p["error"], p["by"] = f"That didn't reach {', '.join(lost)} (the lodge didn't take it). Send it again?", lost[0]
-            await group_error(p)
+            notice(f"lost:{mid}", group_chat(p["gid"], lost[0]),
+                   f"That didn't reach {', '.join(lost)} (the lodge didn't take it). Send it again?")
         save()
 
 
-async def group_error(p: dict) -> None:
-    """One line in the group, from the wolt whose poller planned it (never one per wolt)."""
-    if p.get("told"):
-        return
-    p["told"] = True
-    save()
-    chat = group_chat(p["gid"], p["by"])
-    try:
-        await post(chat, p["error"], meta={"via": "lodge phone"})
-    except (urllib.error.URLError, OSError, ValueError) as exc:
-        logger.warning("couldn't say a group error: %s", exc)
+def notice(key: str, chat: str, text: str) -> None:
+    """Owe the group one line (saved with the caller's next save). Once per key, ever."""
+    if key not in SAID and key not in NOTICES:
+        NOTICES[key] = {"chat": chat, "text": text}
+
+
+async def flush_notices() -> None:
+    """Post what the group is owed. A line counts as said only once the room took it; a failure keeps it for next
+    time (an answer lost on the way can mean it shows twice: better than never). A closed group: dropped."""
+    for key, n in list(NOTICES.items()):
+        try:
+            await post(n["chat"], n["text"], meta={"via": "lodge phone"})
+        except NoChat:
+            pass
+        except urllib.error.HTTPError as exc:
+            if exc.code != 403:
+                logger.warning("a group line waits: %s", exc)
+                continue
+        except (urllib.error.URLError, OSError, ValueError, TimeoutError) as exc:
+            logger.warning("a group line waits: %s", exc)
+            continue
+        NOTICES.pop(key, None)
+        SAID[key] = True
+        save()
 
 
 async def retry_plans() -> None:
     for mid, p in list(PLANS.items()):
         if not p.get("done") and mid not in PLANNING:
             await run_plan(mid)
+    await flush_notices()
 
 
 def tunnel() -> str:
