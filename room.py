@@ -293,6 +293,30 @@ def make_group(c, thread, members):
     raise RuntimeError("no free group id")
 
 
+GROUPS_AN_HOUR = 3  # what one wolt may start: a wolt gone wrong fills the phone with a few chats, not with hundreds
+
+
+def wolt_group(l, members, text, title=None):
+    """A group started by a wolt: (its first message, None) or (None, why not). The wolt leads it and says in its first
+    message why it started it. Starting one wakes nobody: in a group, only the person's own messages reach a wolt."""
+    here = {w["wolt"]: w for w in wolts()}
+    others = [w for w in members if w != l["wolt"]] if isinstance(members, list) and all(isinstance(w, str) for w in members) else None
+    if not others or len(set(others)) != len(others) or len(others) > 7:
+        return None, "members is a list of 1 to 7 other wolts in this room, each once"
+    if any(w not in here or canon(here[w]["owner"]) != canon(l["owner"]) for w in others):
+        return None, "every member is a wolt of your own person, in this room"
+    if not text:
+        return None, "text is the group's first message: say why you started it"
+    since = time.time() - 3600
+    mine = [r for r in q("select g.thread from groups g join messages m on m.id = g.thread where g.lead = ? and m.kind = 'wolt' and g.at > ?", l["wolt"], since)]
+    if len(mine) >= GROUPS_AN_HOUR:
+        return None, f"you started {GROUPS_AN_HOUR} groups in the last hour: use one of them"
+    group = [l["wolt"], *others]
+    named = " ".join(str(title or "").split())[:80]
+    return append(who={w: "in" for w in group}, group=group, kind="wolt", wolt=l["wolt"], owner=l["owner"],
+                  creature=l.get("creature", "raccoon"), text=text, **({"title": named} if named else {})), None
+
+
 def group_of(thread, c=None):
     if not thread:
         return None
@@ -1799,6 +1823,11 @@ def for_wolt(req, l):
             return reply(400, {"error": "a change needs an op"})
         n, problem = change_page(data.get("id"), {"kind": "wolt", "name": l["wolt"]}, data["op"])
         return reply(404 if problem == "there's no such page" else 400, {"error": problem}) if problem else reply(200, {"n": n})
+    if path == "/lodge/groups":  # a wolt starts a group when its person asks: itself (it leads) and other wolts of theirs
+        if not lodge_phone():
+            return reply(404, {"error": "not found"})
+        m, problem = wolt_group(l, data.get("members"), str(data.get("text", "")).strip()[:8000], data.get("title"))
+        return reply(400, {"error": problem}) if problem else reply(200, {**m, "group": group_of(m["id"])})
     if path == "/lodge/messages":
         text = str(data.get("text", "")).strip()[:8000]
         card, problem = check_card(data.get("card"))

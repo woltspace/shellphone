@@ -52,6 +52,34 @@ class LodgeGroups(unittest.TestCase):
         a, b = self.start("astre", "softie"), self.start("softie", "becky")
         self.assertNotEqual(self.r.group_of(a["id"])["gid"], self.r.group_of(b["id"])["gid"])
 
+    def test_a_wolt_starts_a_group_it_leads_when_asked(self):
+        me = {"wolt": "softie", "owner": "me@example.com"}
+        m, problem = self.r.wolt_group(me, ["astre"], "you asked for a place to build together", "Build")
+        self.assertIsNone(problem)
+        g = self.r.group_of(m["id"])
+        self.assertEqual((g["lead"], g["members"], m["kind"], m["title"]), ("softie", ["softie", "astre"], "wolt", "Build"))
+        self.assertTrue(self.r.hears(m["id"], "astre"))
+        self.assertIsNone(self.r.shut({"wolt": "astre"}, {"thread": m["id"]}))
+
+    def test_a_wolt_cant_start_a_group_with_just_anyone_or_without_saying_why(self):
+        me = {"wolt": "softie", "owner": "me@example.com"}
+        with self.r.tx() as c:
+            c.execute("insert into wolts (wolt, key_hash, owner) values ('guest', 'h-guest', 'them@example.com')")
+        for members, text in ((["astre"], ""), ([], "hi"), (["softie"], "hi"), (["nobody"], "hi"), (["guest"], "hi"),
+                              (["astre", "astre"], "hi"), ("astre", "hi"), ([1], "hi"), (["astre"] * 8, "hi"), (None, "hi")):
+            m, problem = self.r.wolt_group(me, members, text)
+            self.assertTrue(m is None and problem, (members, text))
+        self.assertEqual(self.r.groups_now(), [])
+
+    def test_a_wolt_starts_only_a_few_groups_an_hour(self):
+        me = {"wolt": "softie", "owner": "me@example.com"}
+        for _ in range(self.r.GROUPS_AN_HOUR):
+            self.assertIsNone(self.r.wolt_group(me, ["astre"], "again")[1])
+        self.assertIn("last hour", self.r.wolt_group(me, ["astre"], "again")[1])
+        self.assertIsNone(self.r.wolt_group({"wolt": "astre", "owner": "me@example.com"}, ["softie"], "mine")[1])  # each wolt its own count
+        self.start("softie", "astre")  # the person's own groups never count
+        self.assertEqual(len(self.r.groups_now()), self.r.GROUPS_AN_HOUR + 2)
+
     def test_a_plain_chat_is_not_a_group(self):
         m = self.r.append(who={"softie": "in"}, kind="human", email="me@example.com", text="dm")
         self.assertIsNone(self.r.group_of(m["id"]))
