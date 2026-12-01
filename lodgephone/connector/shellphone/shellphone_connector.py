@@ -658,12 +658,15 @@ def where(chat: str) -> tuple[str, dict]:
     return wolt, ({"thread": s["thread"]} if s.get("thread") else {})
 
 
-async def post(chat: str, text: str, voice: bool = False, meta: dict | None = None, terminal: str = "") -> dict:
-    """Into the chat. The terminal link and the meta ride along (long-press: Open terminal, Info), not in the text."""
+async def post(chat: str, text: str, voice: bool = False, meta: dict | None = None, terminal: str = "",
+               wakes: bool = False) -> dict:
+    """Into the chat. The terminal link and the meta ride along (long-press: Open terminal, Info), not in the text.
+    wakes: these are the wolt's own words (its notify), so in a group an @ in them may wake a member; never set for a
+    line this connector writes itself (a notice, the lodge's answer)."""
     wolt, place = where(chat)
     s = STATE.setdefault(chat, {})
     terminal = terminal or s.get("terminal", "")
-    body = {"text": text[:8000], "voice": voice, **place,
+    body = {"text": text[:8000], "voice": voice, **place, **({"wakes": True} if wakes else {}),
             **({"terminal": terminal} if terminal.startswith("https://") else {}),
             "meta": {k: str(v)[:300] for k, v in {**({"session": s["session"]} if s.get("session") else {}), **(meta or {})}.items() if v}}
     sent = await call(wolt, "POST", "/lodge/messages", body)
@@ -849,7 +852,7 @@ async def on_send(frame: dict) -> dict:
             return {"status": "delivered", "message_id": str(sent.get("id") or "")}
         # A voice note: the room reads the words aloud itself, in the wolt's own room voice.
         sent = await post(wolt, text, voice=frame["method"] == "voice",
-                          meta=meta, terminal=link if mine else "")
+                          meta=meta, terminal=link if mine else "", wakes=True)
         for path in site_pages(me, text):  # its own pages, linked: shown right in the phone
             data = await asyncio.to_thread(fetch_site, path)
             if data:

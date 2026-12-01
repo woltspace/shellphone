@@ -77,7 +77,8 @@ class LodgeGroups(unittest.TestCase):
         self.assertEqual(self.said(t, "@astre and @outsider"), [])
         self.assertEqual(self.said(t, "@astre and @softie both"), ["astre", "softie"])
         self.assertEqual(self.said(t, "astre, look", kind="wolt", wolt="softie", owner="me@example.com"), [])  # no @: a wolt wakes nobody
-        self.assertEqual(self.said(t, "@astre look", kind="wolt", wolt="softie", owner="me@example.com"), ["astre"])
+        self.assertEqual(self.said(t, "@astre look", kind="wolt", wolt="softie", owner="me@example.com"), [])  # not marked its own words
+        self.assertEqual(self.said(t, "@astre look", kind="wolt", wolt="softie", owner="me@example.com", wakes=True), ["astre"])
         with self.r.tx() as c:
             c.execute("update groups set closed = 1 where thread = ?", (t,))
         self.assertEqual(self.said(t, "@astre still there?"), [])
@@ -107,7 +108,32 @@ class LodgeGroups(unittest.TestCase):
         self.assertEqual(self.r.group_targets("hi", gone), theirs["targets_of"]("hi", gone)[0])
 
     def wolt_says(self, thread, wolt, text, **kw):
-        return self.r.append(**{"kind": "wolt", "wolt": wolt, "owner": "me@example.com", "text": text, "thread": thread, **kw})
+        """A wolt's own words, posted as a message (what POST /lodge/messages with "wakes" stores)."""
+        return self.r.append(**{"kind": "wolt", "wolt": wolt, "owner": "me@example.com", "text": text, "thread": thread, "wakes": True, **kw})
+
+    def posts(self, wolt, path, body=b"", **q):
+        """A wolt's connector calling the room, as over HTTP: (status, what the room answered)."""
+        import io, json
+        self.r.reply = lambda code, body=None, *a, **kw: (code, body)
+        l = next(x for x in self.r.wolts() if x["wolt"] == wolt)
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        req = type("Req", (), {"method": "POST", "path": path, "q": {k: [str(v)] for k, v in q.items()}, "read": io.BytesIO(data).read})()
+        return self.r.for_wolt(req, l)
+
+    def test_only_a_wolts_own_words_posted_as_a_message_wake_anyone(self):
+        t = self.start("softie", "astre")["id"]
+        said = lambda **body: self.posts("softie", "/lodge/messages", {"thread": t, **body})
+        self.assertEqual(said(text="@astre your turn", wakes=True)[1].get("asks"), ["astre"])
+        for body in ({"text": "@astre a notice the connector wrote"}, {"text": "@astre", "wakes": "true"}, {"text": "@astre", "wakes": 1},
+                     {"text": "@astre", "asks": ["astre"]}, {"text": "@astre", "meta": {"asks": "astre", "wakes": "true"}}):
+            code, m = said(**body)
+            self.assertEqual((code, m.get("asks"), m.get("wakes")), (200, None, None), body)
+        self.assertNotIn("wakes", said(text="@astre again", wakes=True)[1])  # said to the room, not kept on the message
+        code, m = self.posts("softie", "/lodge/files", b"hello", name="note.txt", thread=t, text="@astre see the file", wakes="true")
+        self.assertEqual((code, m.get("asks"), bool(m.get("files"))), (200, None, True))  # a caption wakes nobody
+        code, m = self.posts("softie", "/lodge/page", {"thread": t, "html": "<p>hi</p>", "title": "Plan", "text": "@astre see the page", "wakes": True})
+        self.assertEqual((code, m.get("asks"), bool(m.get("page"))), (200, None, True))
+        self.assertEqual(self.lit(t), ["astre"])  # lit by the one real ask, by nothing after it
 
     def test_a_wolt_wakes_the_members_it_names_and_nobody_else(self):
         t = self.start("softie", "astre", "UXwolt")["id"]
@@ -123,6 +149,8 @@ class LodgeGroups(unittest.TestCase):
         self.assertIsNone(woke("becky", "@astre hello"))  # not a member (the room refuses its post anyway)
         self.assertEqual(woke("softie", "@astre", asks=["UXwolt"], capped=True), ["astre"])  # never the caller's word
         self.assertIsNone(self.wolt_says(t, "softie", "plain", asks=["astre"]).get("asks"))
+        self.assertIsNone(woke("softie", "@astre a caption, a notice: not marked as its own words", wakes=False))
+        self.assertIsNone(woke("softie", "@astre", wakes="yes"))
         with self.r.tx() as c:
             c.execute("update wolts set paused = 1 where wolt = 'astre'")
         self.assertEqual(woke("softie", "@astre and @UXwolt"), ["UXwolt"])  # a paused wolt hears nothing

@@ -243,9 +243,10 @@ def append(who=None, group=None, **fields):
     Set in the same step as the message, so an agent picked for a new chat already hears its first message."""
     if who:
         fields = {**fields, "picked": True}  # its agents were picked with it: see hears_main
-    fields = {k: v for k, v in fields.items() if k not in ("asks", "capped")}  # the room's own words, below
+    wakes = fields.get("wakes") is True  # only a wolt's own words, posted as a message, may wake (the caller says so)
+    fields = {k: v for k, v in fields.items() if k not in ("asks", "capped", "wakes")}  # asks, capped: the room's own words, below
     with tx() as c:
-        fields = {**fields, **wolt_asks(c, fields)}
+        fields = {**fields, **(wolt_asks(c, fields) if wakes else {})}
         for wolt in fields.get("asks") or []:  # they show working the moment it lands, as for a person's @
             set_working(c, wolt, ASKED_FOR, fields["thread"])
         m = {"id": uuid.uuid4().hex, "at": time.time(), **fields}
@@ -300,7 +301,9 @@ def wolt_asks(c, fields):
     """A wolt's message in its group wakes the members it @names: {"asks": [wolts]}, or {} (most messages: no @, wakes
     nobody), or {"capped": True} when that would be more than GROUP_WAKES wolts woken by wolts since a person last
     wrote there (each wolt woken counts; one that doesn't all fit wakes nobody). Worked out here, once, in the step that
-    stores the message: the connector hands it to exactly these, and a wolt can't set it."""
+    stores the message: the connector hands it to exactly these, and a wolt can't set it. Only for a message a wolt
+    posts as its own words and marks so (POST /lodge/messages with "wakes": true): never a file's or a page's caption,
+    and never a line its connector writes for it (a notice, the lodge's answer to a pick)."""
     g = group_of(fields.get("thread"), c) if fields.get("kind") == "wolt" else None
     if not g or g["closed"] or fields.get("wolt") not in g["members"]:
         return {}
@@ -1907,7 +1910,7 @@ def for_wolt(req, l):
         if problem:
             return reply(400, {"error": problem})
         m = append(kind="wolt", wolt=l["wolt"], owner=l["owner"], creature=l.get("creature", "raccoon"), text=text,
-                   **({"card": card} if card else {}), **extra, **where)
+                   **({"card": card} if card else {}), **({"wakes": True} if data.get("wakes") is True and text else {}), **extra, **where)
         with tx() as c:
             stop_working(c, l["wolt"], where.get("thread") or "")  # done here; still lit wherever else it is working
         if data.get("voice") is True:  # the wolt says per message whether it's a voice note

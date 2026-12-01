@@ -524,6 +524,19 @@ class GroupTest(unittest.TestCase):
         self.assertEqual(len(self.client.events), sent)
         self.assertTrue(self.sc.PLANS["w1"]["done"])
 
+    def test_only_a_wolts_own_notify_is_marked_as_words_that_may_wake(self):
+        chat = "g_0123456789_softie"
+        got = self.run_(self.sc.on_send({"id": "s1", "route": {"chat_id": chat}, "method": "message", "text": "@UXwolt your turn"}))
+        self.assertEqual(got["status"], "delivered")
+        wolt, body = self.room.posts[-1]
+        self.assertEqual((wolt, body["thread"], body.get("wakes")), ("softie", "t1", True))
+        self.say(id="x1", thread="t1", text="@softie and @astre?")  # the connector's own line about it: never marked
+        self.wolt_says(wolt="softie", thread="t1", id="w1", text="@UXwolt again", capped=True)
+        self.polls()
+        notices = [body for _, body in self.room.posts[1:]]
+        self.assertEqual(len(notices), 2)
+        self.assertTrue(all("wakes" not in body for body in notices))
+
     def test_wolts_past_their_cap_wake_nobody_and_the_group_is_told_once(self):
         self.client.welcome = {"features": ["from_wolt"]}
         self.wolt_says(wolt="softie", thread="t1", id="w1", text="@UXwolt again", capped=True)
