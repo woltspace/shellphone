@@ -147,13 +147,30 @@ def pick_owner(owners: list) -> str:
     return input("Your email (the one your Cloudflare login uses): ").strip()
 
 
-def is_phone(app_dir: Path) -> bool:
-    """A Lodge Phone set up by this package, or by the setup script before it (a clone of the repo, kept as it is)."""
+def launcher(source: str) -> str:
+    return f"uvx --from {shlex.quote(source)} lodgephone serve --port $PORT"
+
+
+def phone_kind(app_dir: Path) -> str:
+    """What is in the app folder: "package" (a phone this command set up: it runs the package), "clone" (one set up
+    before the package existed: a clone of the repo, with its own room and page), or "" (some other app)."""
     try:
         start = json.loads((app_dir / "woltspace.json").read_text()).get("start", "")
     except (OSError, ValueError):
+        return ""
+    return "package" if "lodgephone serve" in start else "clone" if "SHELLPHONE_LODGE=1" in start else ""
+
+
+def relaunch(app_dir: Path, source: str) -> bool:
+    """A package phone runs what this run was asked to install: its room, its page and the connector copied beside
+    them always come from the same version. Whether the manifest changed (then the app must be restarted)."""
+    file = app_dir / "woltspace.json"
+    manifest = json.loads(file.read_text())
+    if manifest.get("start") == launcher(source):
         return False
-    return "lodgephone serve" in start or "SHELLPHONE_LODGE=1" in start
+    manifest["start"] = launcher(source)
+    file.write_text(json.dumps(manifest, indent=2) + "\n")
+    return True
 
 
 def room_file() -> Path:
@@ -200,6 +217,7 @@ def up(a):
 
     # 1. the phone
     apps = lodge("GET", "/apps") or []
+    changed = False
     if not app_dir.exists():
         say(f"1. The phone: {app_dir}")
         app_dir.mkdir(parents=True)
@@ -207,18 +225,23 @@ def up(a):
         port = next(p for p in range(4090, 4190) if p not in taken and free(p))
         (app_dir / "woltspace.json").write_text(json.dumps({
             "name": APP, "description": "Lodge Phone: your wolts, one chat each", "stack": "python", "port": port,
-            "start": f"uvx --from {shlex.quote(a.source)} lodgephone serve --port $PORT",
+            "start": launcher(a.source),
             "keeper": os.environ.get("WOLTSPACE_WOLT_NAME", ""), "public": True}, indent=2) + "\n")
-    elif not is_phone(app_dir):
+    elif not phone_kind(app_dir):
         die(f"{app_dir} is another app, not a Lodge Phone: nothing changed. Move it away or pick another lodge.")
+    elif phone_kind(app_dir) == "clone":
+        say(f"1. The phone at {app_dir} was set up from a clone of the repo: its room, page and connector are kept as they are")
     else:
-        say(f"1. The phone is already at {app_dir}: keeping it")
+        changed = relaunch(app_dir, a.source)
+        say(f"1. The phone is already at {app_dir}: " + (f"it now runs {a.source}" if changed else "keeping it"))
+    clone = phone_kind(app_dir) == "clone"
     port = json.loads((app_dir / "woltspace.json").read_text())["port"]
     env = f"SHELLPHONE_ACCESS_TEAM={a.team}\nSHELLPHONE_ACCESS_AUD={a.aud}\n" + (f"SHELLPHONE_URL={a.url}\n" if a.url else "")
     write_private(app_dir / ".access.env", env)
 
     # 2. you and your wolts
-    room = lambda *args: subprocess.run([sys.executable, "-m", "lodgephone", "room", *args], cwd=app_dir, capture_output=True, text=True)
+    # a clone's room is its own file (its data may be older than this package's room expects)
+    room = lambda *args: subprocess.run([sys.executable, *(["room.py"] if clone else ["-m", "lodgephone", "room"]), *args], cwd=app_dir, capture_output=True, text=True)
     got = room("add-person", owner, a.name or owner.split("@")[0])
     if got.returncode:
         die(f"couldn't add you to the phone: {got.stderr.strip()[-300:]}")
@@ -241,6 +264,9 @@ def up(a):
 
     # 3. the connector
     dest = wd / ".space" / "connectors" / CONNECTOR
+    if clone and dest.exists():
+        say(f"3. Connector in {dest}: kept (it goes with the clone's room)")
+        return finish(a, wd, changed)
     if dest.exists():
         shutil.rmtree(dest)
     source = next(d for d in (HERE / "connector" / CONNECTOR, HERE.parent / "connector" / CONNECTOR) if d.exists())  # installed, or a checkout
@@ -252,9 +278,17 @@ def up(a):
     config_file.write_text(json.dumps(config, indent=2) + "\n")
     say(f"3. Connector in {dest}, on for {owner}")
 
-    # 4. start it
+    finish(a, wd, changed)
+
+
+def finish(a, wd: Path, changed: bool):
+    # 4. start it (again, when what it runs changed)
     mine = next((x for x in lodge("GET", "/apps") or [] if x.get("name") == APP), None)
-    if not mine or not mine.get("pid"):
+    running = bool(mine and (mine.get("running") or mine.get("pid")))
+    if running and changed:
+        lodge("POST", f"/apps/{APP}/stop")
+        running = False
+    if not running:
         lodge("POST", f"/apps/{APP}/start")
     # Reachable at its address, behind the lodge's Cloudflare login. Only on a lodge with its own tunnel: without one
     # the lodge would hand the app a throwaway public address, where no login the phone trusts can ever be shown.

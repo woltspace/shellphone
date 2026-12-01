@@ -86,5 +86,25 @@ class PickOwner(unittest.TestCase):
         self.assertIn("--owner", str(stop.exception.code))
 
 
+class Relaunch(unittest.TestCase):
+    def app(self, start):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        Path(d.name, "woltspace.json").write_text(json.dumps({"name": "lodgephone", "port": 4123, "keeper": "softie", "start": start}))
+        return Path(d.name)
+
+    def test_a_package_phone_runs_the_version_asked_for_and_keeps_the_rest(self):
+        app = self.app(setup.launcher("lodgephone==0.0.1"))
+        self.assertEqual(setup.phone_kind(app), "package")
+        self.assertFalse(setup.relaunch(app, "lodgephone==0.0.1"))  # the same one: nothing to restart
+        self.assertTrue(setup.relaunch(app, "lodgephone==0.0.2"))
+        got = json.loads((app / "woltspace.json").read_text())
+        self.assertEqual(got, {"name": "lodgephone", "port": 4123, "keeper": "softie", "start": "uvx --from lodgephone==0.0.2 lodgephone serve --port $PORT"})
+
+    def test_a_clone_and_another_app_are_told_apart(self):
+        self.assertEqual(setup.phone_kind(self.app("SHELLPHONE_LODGE=1 uv run python room.py serve --port $PORT")), "clone")
+        self.assertEqual(setup.phone_kind(self.app("npm start")), "")
+
+
 if __name__ == "__main__":
     unittest.main()
