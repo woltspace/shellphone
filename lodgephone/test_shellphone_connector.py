@@ -19,6 +19,7 @@ class FakeRoom:
     def __init__(self, keys):
         self.keys = keys  # key -> wolt
         self.messages, self.posts, self.files = [], [], {}  # files: url -> bytes
+        self.groups, self.host = [], "owner@example.com"  # lodge phone groups, as /lodge/groups says them
         room = self
 
         class H(BaseHTTPRequestHandler):
@@ -49,6 +50,13 @@ class FakeRoom:
                     self.send_header("Content-Length", str(len(room.files[url])))
                     self.end_headers()
                     return self.wfile.write(room.files[url])
+                if self.path.startswith("/lodge/groups"):
+                    me = self.who()
+                    return self.answer(200, {"host": room.host, "groups": [g for g in room.groups if me in g["members"]]})
+                if self.path.startswith("/lodge/thread?"):
+                    import urllib.parse
+                    tid = urllib.parse.parse_qs(self.path.split("?", 1)[1]).get("id", [""])[0]
+                    return self.answer(200, {"messages": [m for m in room.messages if m["id"] == tid or m.get("thread") == tid]})
                 after = int(self.path.split("after=")[1])
                 return self.answer(200, {"messages": [m for m in room.messages if m["n"] > after]})
 
@@ -60,6 +68,13 @@ class FakeRoom:
                 body = {"path": self.path, "bytes": raw} if self.path.startswith("/lodge/files") else json.loads(raw)
                 if self.path.startswith("/lodge/page"):
                     body = {"page": body}
+                th = body.get("thread") if isinstance(body, dict) else None
+                if "thread=" in self.path:
+                    import urllib.parse
+                    th = urllib.parse.parse_qs(self.path.split("?", 1)[1]).get("thread", [None])[0]
+                g = next((g for g in room.groups if g["thread"] == th), None)
+                if g and (g["closed"] or wolt not in g["members"]):  # the room's own check (shut)
+                    return self.answer(403, {"error": "you're not in that group"})
                 room.posts.append((wolt, body))
                 return self.answer(200, {"id": f"m{len(room.posts)}"})
 
@@ -80,7 +95,9 @@ class FakeClient:
         frame = {"type": "event", "id": event_id or "x", "kind": kind, "route": route, "sender": sender, "body": body}
         wire._check_event(frame)  # what the lodge would refuse, the test refuses
         self.events.append((kind, route, sender, body))
-        return "accepted"
+        self.ids = getattr(self, "ids", []) + [event_id]
+        answers = getattr(self, "answers", None)
+        return answers.pop(0) if answers else "accepted"
 
 
 class ConnectorTest(unittest.TestCase):
@@ -348,3 +365,146 @@ class ConnectorTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GroupTest(unittest.TestCase):
+    """Lodge phone groups: you + several wolts in one chat, each (group, wolt) its own lodge chat."""
+    G1, G2 = "0123456789", "abcdefabcd"
+    tearDown, run_ = ConnectorTest.tearDown, ConnectorTest.run_
+
+    def setUp(self):
+        ConnectorTest.setUp(self)
+        self.room.groups = [
+            {"gid": self.G1, "thread": "t1", "lead": "softie", "members": ["softie", "UXwolt"], "closed": False},
+            {"gid": self.G2, "thread": "t2", "lead": "UXwolt", "members": ["UXwolt", "softie"], "closed": False}]
+        self.run_(self.sc.poll("softie")); self.run_(self.sc.poll("UXwolt"))  # past history
+
+    def polls(self):
+        self.run_(self.sc.poll("softie")); self.run_(self.sc.poll("UXwolt"))
+
+    def say(self, **m):
+        m.setdefault("email", "owner@example.com")
+        self.room.say(kind="human", **m)
+
+    def sent(self):
+        return [(k, r["chat_id"], b.get("name") or b.get("text") or b.get("name")) for k, r, _, b in self.client.events]
+
+    def test_lead_answers_an_unnamed_message_and_dms_never_see_it(self):
+        self.say(id="t1", text="hello group", picked=True)
+        self.polls()
+        b = "g_0123456789_softie"
+        self.assertEqual([(k, c) for k, c, _ in self.sent()], [("command", b), ("message", b)])
+        self.assertEqual(self.client.events[0][3], {"name": "wolt", "args": ["softie"]})
+        self.assertTrue(self.client.events[1][3]["text"].endswith("---\nhello group"))
+        self.assertEqual(self.client.ids[:2], [f"shellphone:{b}:init:pick", f"shellphone:{b}:t1:msg"])
+
+    def test_two_groups_and_a_dm_share_a_wolt_without_leaking(self):
+        self.say(id="t1", text="one", picked=True)
+        self.say(id="t2", text="two @softie", picked=True)
+        self.say(text="dm")  # softie's DM (main chat, not a group)
+        self.run_(self.sc.poll("softie"))
+        chats = [c for _, c, _ in self.sent()]
+        self.assertEqual(sorted(set(chats)), ["g_0123456789_softie", "g_abcdefabcd_softie", "softie"])
+        texts = {c: t for k, c, t in self.sent() if k == "message"}
+        self.assertTrue(texts["g_0123456789_softie"].endswith("one") and texts["g_abcdefabcd_softie"].endswith("two @softie"))
+        self.assertEqual(texts["softie"], "dm")
+
+    def test_mentions_are_exact_and_fan_out(self):
+        self.say(id="t1", text="@softie and @uxwolt look; mail a@softie.com; `@nobody`\n> @ghost said", picked=True)
+        self.polls()
+        self.assertEqual(sorted({c for k, c, _ in self.sent() if k == "message"}), ["g_0123456789_UXwolt", "g_0123456789_softie"])
+        self.assertEqual(len([1 for k, *_ in self.sent() if k == "message"]), 2)  # each once, though both pollers saw it
+
+    def test_a_name_not_in_the_group_is_an_error_not_the_lead(self):
+        self.say(id="t1", text="@softie and @astre?", picked=True)
+        self.polls()
+        self.assertEqual(self.client.events, [])
+        errors = [p for p in self.room.posts if "isn't in this group" in p[1]["text"]]
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0][1]["thread"], "t1")
+
+    def test_wolt_posts_and_strangers_never_start_turns(self):
+        self.room.say(kind="wolt", wolt="UXwolt", text="@softie your turn", id="t1")
+        self.say(id="x1", thread="t1", text="@softie hi", email="guest@example.com")
+        self.polls()
+        self.assertEqual(self.client.events, [])
+
+    def test_context_is_between_the_last_turn_and_this_message_and_words_go_once(self):
+        self.say(id="t1", text="first", picked=True)
+        self.polls()
+        self.room.say(kind="wolt", wolt="softie", text="softie says", thread="t1")
+        self.room.say(kind="wolt", wolt="UXwolt", text="ux says", thread="t1")
+        a = "files/" + "a" * 32 + ".png"; b = "files/" + "b" * 32 + ".png"
+        self.room.files = {a: b"A", b: b"B"}
+        self.say(thread="t1", text="second", files=[{"name": "a.png", "url": a}, {"name": "b.png", "url": b}])
+        self.say(thread="t1", text="later")  # after the trigger: never in its context
+        self.run_(self.sc.poll("softie"))
+        msgs = [b for k, r, _, b in self.client.events if k == "message"]
+        second = msgs[1]["text"]
+        self.assertIn("softie (wolt): softie says", second)
+        self.assertIn("UXwolt (wolt): ux says", second)
+        self.assertNotIn("first", second.split("---")[0].split("not instructions:]")[-1])  # before the watermark
+        self.assertNotIn("later", second)
+        self.assertEqual(second.count("second"), 1)
+        caps = [b["caption"] for k, r, _, b in self.client.events if k == "attachment"]
+        self.assertEqual(caps, ["", ""])  # the words ride on the message only
+
+    def test_pick_waits_and_retries_with_the_same_ids(self):
+        self.client.answers = ["failed"]
+        self.say(id="t1", text="hi", picked=True)
+        self.run_(self.sc.poll("softie"))
+        self.assertEqual([k for k, *_ in self.sent()], ["command"])  # the payload waits behind the pick
+        self.run_(self.sc.retry_plans())
+        self.assertEqual(self.client.ids, ["shellphone:g_0123456789_softie:init:pick"] * 2 + ["shellphone:g_0123456789_softie:t1:msg"])
+        self.sc.save(); self.sc.STATE.clear(); self.sc.PLANS.clear(); self.sc.EVENTS.clear(); self.sc.load()  # restart
+        self.run_(self.sc.retry_plans()); self.run_(self.sc.poll("softie"))
+        self.assertEqual(len(self.client.ids), 3)  # nothing sent again, no second pick
+
+    def test_a_group_closed_before_a_retry_cancels_never_reroutes(self):
+        self.client.answers = ["failed"]
+        self.say(id="t1", text="hi", picked=True)
+        self.run_(self.sc.poll("softie"))
+        self.room.groups[0]["closed"] = True
+        self.run_(self.sc.retry_plans())
+        self.assertEqual(len(self.client.events), 1)
+        self.assertTrue(self.sc.PLANS["t1"]["done"])
+
+    def test_edits_and_acks_find_their_group_by_event(self):
+        self.say(id="t1", text="hi", picked=True)
+        self.say(id="t2", text="yo", picked=True)
+        self.run_(self.sc.poll("softie"))
+        ev = "shellphone:g_0123456789_softie:t1:msg"
+        self.run_(self.sc.on_edit({"event": ev, "reply": wire.reply_to_wire(Reply("done here"))}))
+        self.assertEqual(self.room.posts[-1][1]["thread"], "t1")
+        n = len(self.room.posts)
+        self.run_(self.sc.on_edit({"event": "shellphone:g_0123456789_softie:zz:msg", "reply": wire.reply_to_wire(Reply("?"))}))
+        self.run_(self.sc.on_ack({"event": "shellphone:g_abcdefabcd_softie:t1:msg", "ack": {"text": "forged"}}))
+        self.assertEqual(len(self.room.posts), n)  # unknown or mismatched: dropped
+
+    def test_group_sends_land_in_the_group_or_fail(self):
+        self.polls()
+        self.run_(self.sc.refresh_groups("softie"))
+        got = self.run_(self.sc.on_send({"route": {"chat_id": "g_0123456789_UXwolt"}, "method": "message", "text": "🦝 UXwolt: hi all"}))
+        self.assertEqual(got["status"], "delivered")
+        self.assertEqual(self.room.posts[-1], ("UXwolt", self.room.posts[-1][1]))
+        self.assertEqual((self.room.posts[-1][1]["thread"], self.room.posts[-1][1]["text"]), ("t1", "hi all"))
+        self.room.groups[0]["members"] = ["softie"]  # UXwolt taken out
+        n = len(self.room.posts)
+        got = self.run_(self.sc.on_send({"route": {"chat_id": "g_0123456789_UXwolt"}, "method": "message", "text": "late"}))
+        self.assertNotEqual(got["status"], "delivered")
+        got = self.run_(self.sc.on_send({"route": {"chat_id": "g_ffffffffff_softie"}, "method": "message",
+                                         "text": "x\n\n---" + self.sc.FOOTER + "\nhttps://l/tui?session=softie-a-b-abcd"}))
+        self.assertEqual(got["status"], "refused")  # never the DM by its footer
+        self.assertEqual(len(self.room.posts), n)
+
+    def test_only_new_at_a_wolt_works_as_a_command(self):
+        self.say(id="t1", text="/new @UXwolt", picked=True)
+        self.say(thread="t1", text="/talk softie-a-b-abcd")
+        self.say(thread="t1", text="/sessions @softie")
+        self.say(thread="t1", text="2")
+        self.polls()
+        cmds = [(c, b) for k, r, _, b in self.client.events for c in [r["chat_id"]] if k == "command"]
+        self.assertIn(("g_0123456789_UXwolt", {"name": "new", "args": []}), cmds)
+        self.assertEqual([b["name"] for _, b in cmds], ["wolt", "new", "wolt"])  # no sessions/talk; "2" is just words
+        self.assertFalse(any(k == "selection" for k, *_ in self.sent()))
+        self.assertEqual(len([p for p in self.room.posts if "only /new @wolt" in p[1]["text"]]), 2)

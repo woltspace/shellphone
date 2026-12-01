@@ -29,6 +29,7 @@ export type State = {
   working_in?: Record<string, string[]>;
   looks?: Record<string, Record<string, string>>;  // each wolt's look, by name: {"hat": id} (hats.ts)
   names?: Record<string, string>;  // chats renamed after they started: {thread: name}
+  groups?: Record<string, { gid: string; lead: string; members: string[]; closed: boolean }>;  // lodge phone groups, by thread
   reactions?: Record<string, { who: string; emoji: string }[]>;  // per message: who reacted ("p:email" or "w:agent") and with what
   faces?: Record<string, string>;  // what each person wears, by email: "hat-<id>"
   terminals?: Record<string, string>;  // for the host only: a link to each of their wolts' terminals on their own lodge
