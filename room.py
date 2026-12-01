@@ -1824,7 +1824,7 @@ def for_wolt(req, l):
         n, problem = change_page(data.get("id"), {"kind": "wolt", "name": l["wolt"]}, data["op"])
         return reply(404 if problem == "there's no such page" else 400, {"error": problem}) if problem else reply(200, {"n": n})
     if path == "/lodge/groups":  # a wolt starts a group when its person asks: itself (it leads) and other wolts of theirs
-        if not lodge_phone():
+        if not lodge_page():
             return reply(404, {"error": "not found"})
         m, problem = wolt_group(l, data.get("members"), str(data.get("text", "")).strip()[:8000], data.get("title"))
         return reply(400, {"error": problem}) if problem else reply(200, {**m, "group": group_of(m["id"])})
