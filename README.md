@@ -350,7 +350,7 @@ with no Telegram. A message goes into that wolt's session (started or resumed), 
 Ask a wolt to install Lodge Phone, or run it yourself:
 
 ```bash
-python3 lodgephone/setup.py up
+uvx lodgephone up
 ```
 
 It installs like any lodge app: `<wolts_dir>/apps/lodgephone` with its own `woltspace.json`, shared at
