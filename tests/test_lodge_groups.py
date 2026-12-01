@@ -48,6 +48,33 @@ class LodgeGroups(unittest.TestCase):
         self.assertFalse(self.r.hears(m["id"], "becky"))
         self.assertTrue(self.r.hears(m["id"], "softie"))
 
+    def lit(self, thread):
+        return sorted(w for w, where in self.r.working_in_now().items() if thread in where)
+
+    def said(self, thread, text, **kw):
+        """A message in the group, as the room takes one from a person, then every member's connector reading it."""
+        m = self.r.append(**{"kind": "human", "email": "me@example.com", "text": text, "thread": thread, **kw})
+        if m["kind"] == "human":
+            self.r.mark_asked(text, "me@example.com", thread)
+        landed = self.lit(thread)
+        self.r.reply = lambda *a, **kw: a
+        for l in self.r.wolts():
+            self.r.for_wolt(type("Req", (), {"method": "GET", "path": "/lodge/messages", "q": {"after": [str(m["n"] - 1)]}})(), l)
+        self.assertEqual(self.lit(thread), landed)  # reading it lights nobody the message didn't
+        with self.r.tx() as c:
+            c.execute("delete from working_in")
+        return landed
+
+    def test_only_who_a_group_message_is_for_shows_working(self):
+        t = self.start("softie", "astre")["id"]
+        self.assertEqual(self.said(t, "should I expect an answer from astre?"), ["softie"])  # a name without @: the lead's
+        self.assertEqual(self.said(t, "@astre your turn"), ["astre"])
+        self.assertEqual(self.said(t, "@astre and @softie both"), ["astre", "softie"])
+        self.assertEqual(self.said(t, "@astre look", kind="wolt", wolt="softie", owner="me@example.com"), [])  # a wolt asks nobody
+        with self.r.tx() as c:
+            c.execute("update groups set closed = 1 where thread = ?", (t,))
+        self.assertEqual(self.said(t, "@astre still there?"), [])
+
     def test_ids_are_never_reused(self):
         a, b = self.start("astre", "softie"), self.start("softie", "becky")
         self.assertNotEqual(self.r.group_of(a["id"])["gid"], self.r.group_of(b["id"])["gid"])

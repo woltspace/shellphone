@@ -276,6 +276,16 @@ def asks(m, wolt, owner):
         m.get("kind") == "human" and canon(m.get("email") or "") == canon(owner) and bool(re.search(rf"\b{re.escape(wolt)}\b", low)))
 
 
+def group_asks(m, wolt, g):
+    """In a group, who a message is for: the members it @names, else the lead. Only a person's message asks anyone,
+    and a name said without @ counts for nothing: the other members read along but are handed nothing, so they must
+    not show working."""
+    if not g or g["closed"] or m.get("kind") != "human":
+        return False
+    named = [w for w in g["members"] if tagged(m, w)]
+    return wolt in named if named else wolt == g["lead"]
+
+
 def tagged(m, wolt):
     """An explicit @tag. Only that brings a wolt into a thread: saying its name ("ok becky's paused") doesn't."""
     return bool(re.search(rf"@{re.escape(wolt)}\b", (m.get("text") or "").lower()))
@@ -355,9 +365,13 @@ def mark_asked(text, email, tid=None, start=None):
     """Tagged wolts light up the moment the message lands, even before their connector picks it up. start: a main-chat
     message, which starts a chat of its own: they light up in that chat, where the person now is."""
     with tx() as c:
+        g = group_of(tid, c)
         for l in wolts():
             m = {**(start or {}), "kind": "human", "email": email, "text": text}
-            if not l["paused"] and asks(m, l["wolt"], l["owner"]) and (hears(tid, l["wolt"]) if tid else hears_main(m, l["wolt"])):
+            if g:  # a group: only who it is for, whoever else it names
+                if not l["paused"] and group_asks(m, l["wolt"], g):
+                    set_working(c, l["wolt"], ASKED_FOR, tid)
+            elif not l["paused"] and asks(m, l["wolt"], l["owner"]) and (hears(tid, l["wolt"]) if tid else hears_main(m, l["wolt"])):
                 set_working(c, l["wolt"], ASKED_FOR, tid or (start or {}).get("id"))
 
 
@@ -1734,10 +1748,12 @@ def for_wolt(req, l):
                 of = message(r.get("of") or "") if r.get("wolt") == l["wolt"] else None
                 return bool(of) and heard(of, l["wolt"])
             new = [m if m["kind"] != "reaction" or felt(m) else {"n": m["n"], "id": m["id"], "at": m["at"], "kind": "unheard"} for m in new]
-            fresh = [m for m in new if m.get("at", 0) > time.time() - 60 and m.get("text") and (
-                m["kind"] == "human" or (m["kind"] == "wolt" and m.get("wolt") != l["wolt"] and asks(m, l["wolt"], l["owner"])))]  # a reaction lights nothing: what it means is the agent's to say
+            grouped = {t: group_of(t) for t in {m["thread"] for m in new if m.get("thread")}}
+            group = lambda m: grouped.get(m.get("thread"))  # a group's message lights only who it is for (group_asks)
+            fresh = [m for m in new if m.get("at", 0) > time.time() - 60 and m.get("text") and (group_asks(m, l["wolt"], group(m)) if group(m) else (
+                m["kind"] == "human" or (m["kind"] == "wolt" and m.get("wolt") != l["wolt"] and asks(m, l["wolt"], l["owner"]))))]  # a reaction lights nothing: what it means is the agent's to say
             def lit(m):  # how long it shows working
-                return ASKED_FOR if asks(m, l["wolt"], l["owner"]) else HEARD_FOR
+                return ASKED_FOR if group(m) or asks(m, l["wolt"], l["owner"]) else HEARD_FOR
             where = lambda m: m.get("thread") or m["id"]  # a main-chat message starts its own chat: working there
             read = [m["id"] for m in new if m["kind"] == "human"]
             with tx() as c:  # the wolt is reading these now: a read receipt each, and it's working on them
