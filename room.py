@@ -1151,11 +1151,12 @@ def check_status(d):
     if not isinstance(d, dict):
         return None
     words = lambda x, n: x.strip()[:n] if isinstance(x, str) and x.strip() else ""
+    some = lambda x: x if isinstance(x, list) else []  # a list, or nothing: a sentence where a list goes isn't spelled out letter by letter
     out = {"now": words(d.get("now"), 140)}
-    out["waiting"] = [{"ask": words(w.get("ask"), 200), "choices": [words(c, 40) for c in (w.get("choices") or [])[:4] if words(c, 40)]}
-                      for w in (d.get("waiting") or [])[:3] if isinstance(w, dict) and words(w.get("ask"), 200)]
-    out["next"] = [words(n, 120) for n in (d.get("next") or [])[:6] if words(n, 120)]
-    out["live"] = [words(n, 120) for n in (d.get("live") or [])[:8] if words(n, 120)]
+    out["waiting"] = [{"ask": words(w.get("ask"), 200), "choices": [words(c, 40) for c in some(w.get("choices"))[:4] if words(c, 40)]}
+                      for w in some(d.get("waiting"))[:3] if isinstance(w, dict) and words(w.get("ask"), 200)]
+    out["next"] = [words(n, 120) for n in some(d.get("next"))[:6] if words(n, 120)]
+    out["live"] = [words(n, 120) for n in some(d.get("live"))[:8] if words(n, 120)]
     return out if out["now"] or out["waiting"] or out["next"] or out["live"] else None
 
 
