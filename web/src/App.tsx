@@ -1116,7 +1116,8 @@ export function App() {
         ? <WoltBoard wolt={board.wolt} face={woltFace(board.wolt, state.members.wolts.find((x) => x.wolt === board.wolt)?.creature)}
             answer={(text) => sayIn(board.thread, text)} close={() => setBoard(null)} fallback={() => setBoard({ ...board, plain: true })} />
         : <StatusBoard wolt={board.wolt} face={woltFace(board.wolt, state.members.wolts.find((x) => x.wolt === board.wolt)?.creature)} status={state.status[board.wolt]}
-            history={board.history} answer={(text) => sayIn(board.thread, text)} close={() => setBoard(null)} />)}
+            history={board.history} answer={(text) => sayIn(board.thread, text)} historyOnly={!!state.status[board.wolt].board}
+            close={() => state.status?.[board.wolt]?.board ? setBoard({ ...board, plain: false }) : setBoard(null)} />)}
       {paging && <PageViewer key={paging} id={paging} mark={state.pages?.[paging]} ctx={ctx} close={() => setPaging("")} />}
     </div>
   );

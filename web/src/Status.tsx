@@ -101,10 +101,11 @@ const dayOf = (t: number) => { const d = new Date(t * 1000), now = new Date(), y
   return d.toDateString() === now.toDateString() ? "Today" : d.toDateString() === y.toDateString() ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" }); };
 
 // The board, full screen over the chat: Now (what it's on, what waits on you, next, what's live) and History (a timeline).
-export function StatusBoard({ wolt, face, status, history, answer, close }: {
-  wolt: string; face: string; status: Status; history: Event[] | null; answer: (text: string) => void; close: () => void;
+// historyOnly: the wolt has a board page of its own (WoltBoard), so this is only its timeline
+export function StatusBoard({ wolt, face, status, history, answer, close, historyOnly }: {
+  wolt: string; face: string; status: Status; history: Event[] | null; answer: (text: string) => void; close: () => void; historyOnly?: boolean;
 }) {
-  const [tab, setTab] = useState<"now" | "history">("now");
+  const [tab, setTab] = useState<"now" | "history">(historyOnly ? "history" : "now");
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === "Escape") close(); }; addEventListener("keydown", k); return () => removeEventListener("keydown", k); }, []);
   const card = "bg-white border border-line rounded-[14px] px-3 py-2.5 mb-2.5 text-[14px]", h = "m-0 mb-1 font-mono font-semibold text-[11px] tracking-[.08em] uppercase text-dim";
   const days: [string, Event[]][] = [];
@@ -113,13 +114,13 @@ export function StatusBoard({ wolt, face, status, history, answer, close }: {
     <div className="flex-none pt-[env(safe-area-inset-top)] bg-panel border-b border-line px-4 pb-2.5">
       <div className="flex items-center gap-2.5 pt-2.5">
         <img src={face} alt="" className="pixel w-9 h-9 flex-none" />
-        <div className="min-w-0 flex-1"><div className="font-semibold text-[16px] truncate">{wolt}'s board</div><div className="text-[12px] text-dim">kept by {wolt}</div></div>
+        <div className="min-w-0 flex-1"><div className="font-semibold text-[16px] truncate">{wolt}'s board{historyOnly ? " · history" : ""}</div><div className="text-[12px] text-dim">kept by {wolt}</div></div>
         <button type="button" aria-label="Close the board" onClick={close} className="w-10 h-10 grid place-items-center border-0 bg-transparent text-dim cursor-pointer"><X size={22} /></button>
       </div>
-      <div className="flex mt-2.5 p-[3px] rounded-[10px] bg-[#18100a0d]">
+      {!historyOnly && <div className="flex mt-2.5 p-[3px] rounded-[10px] bg-[#18100a0d]">
         {(["now", "history"] as const).map((t) => <button key={t} type="button" onClick={() => setTab(t)}
           className={`flex-1 h-8 rounded-lg border-0 text-[13px] font-semibold cursor-pointer ${tab === t ? "bg-white text-ink shadow-[0_1px_3px_#18100a22]" : "bg-transparent text-dim"}`}>{t === "now" ? "Now" : "History"}</button>)}
-      </div>
+      </div>}
     </div>
     <div className="flex-1 overflow-y-auto px-4 pt-3 pb-[max(20px,env(safe-area-inset-bottom))]">
       {tab === "now" ? <>
