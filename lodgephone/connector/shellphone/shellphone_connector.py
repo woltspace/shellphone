@@ -461,6 +461,13 @@ async def flush_notices() -> None:
     """Post what the group is owed. A line counts as said only once the room took it; a failure keeps it for next
     time (an answer lost on the way can mean it shows twice: better than never). A closed group: dropped."""
     for key, n in list(NOTICES.items()):
+        wolt, gid = split_chat(n["chat"])
+        if gid:  # the room's word on the group now: an empty cache (a cold start) is not a closed group
+            try:
+                await refresh_groups(wolt)
+            except (urllib.error.URLError, OSError, ValueError, TimeoutError) as exc:
+                logger.warning("a group line waits (groups unreadable): %s", exc)
+                continue
         try:
             await post(n["chat"], n["text"], meta={"via": "lodge phone"})
         except NoChat:

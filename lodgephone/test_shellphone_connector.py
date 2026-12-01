@@ -603,3 +603,32 @@ class GroupTest(unittest.TestCase):
         self.assertEqual(said, ["gone.png couldn't be passed on (gone or too big)."])  # once, and no claim about the rest
         self.run_(self.sc.retry_plans()); self.polls()
         self.assertEqual(len([p for p in self.room.posts if "gone.png" in p[1]["text"]]), 1)
+
+    def test_a_cold_start_still_says_what_an_open_group_is_owed(self):
+        url = "files/" + "c" * 32 + ".png"
+        real = self.sc.post
+        async def down(*a, **kw):
+            raise urllib.error.URLError("room busy")
+        self.sc.post = down
+        self.say(id="t1", text="see", files=[{"url": url, "name": "gone.png"}], picked=True)
+        self.run_(self.sc.poll("softie"))
+        self.assertTrue(self.sc.PLANS["t1"]["done"])
+        self.sc.save()
+        for d in (self.sc.STATE, self.sc.PLANS, self.sc.NOTICES, self.sc.SAID, self.sc.EVENTS, self.sc.GROUPS, self.sc.THREADS):
+            d.clear()
+        self.sc.load()
+        self.sc.post = real
+        async def gone(w):
+            raise urllib.error.URLError("groups unreadable")
+        good = self.sc.refresh_groups
+        self.sc.refresh_groups = gone
+        self.run_(self.sc.retry_plans())
+        self.assertIn("partial:t1", self.sc.NOTICES)  # can't tell: kept
+        self.sc.refresh_groups = good
+        self.run_(self.sc.retry_plans())
+        self.assertEqual(len([p for p in self.room.posts if "gone.png" in p[1]["text"]]), 1)
+        self.room.groups[0]["closed"] = True  # a confirmed closed group drops what it was owed
+        self.sc.NOTICES["x"] = {"chat": "g_0123456789_softie", "text": "late"}
+        self.run_(self.sc.retry_plans())
+        self.assertNotIn("x", self.sc.NOTICES)
+        self.assertFalse(any(p[1]["text"] == "late" for p in self.room.posts))
