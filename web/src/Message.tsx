@@ -158,7 +158,8 @@ function SessionNote({ m }: { m: Msg }) {
 // because an answer typed under it goes to the chat's session, not to the one that wrote this
 function OtherSession({ m }: { m: Msg }) {
   const ses = m.meta?.from || "", short = m.wolt ? ses.replace(`${m.wolt}-`, "").replace(/-[0-9a-f]{6}$/, "") : ses;
-  return <div title={ses} className="mt-1 font-mono text-[10.5px] text-dim">from another session: {short} · your reply goes to this chat's session</div>;
+  // the chat's own session isn't known yet (the lodge hasn't said): then only who wrote this, no claim about a reply
+  return <div title={ses} className="mt-1 font-mono text-[10.5px] text-dim">{m.meta?.session ? `from another session: ${short} · your reply goes to this chat's session` : `from session: ${short}`}</div>;
 }
 
 export function Message({ m, ctx, firstOfRun, footer, wallpaper }: { m: Msg; ctx: Ctx; firstOfRun: boolean; footer?: ReactNode; wallpaper?: CSSProperties }) {

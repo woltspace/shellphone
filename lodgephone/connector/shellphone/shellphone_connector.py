@@ -746,27 +746,27 @@ def fetch_site(path: str) -> bytes | None:
         return None
 
 
-async def deliver_page(wolt: str, name: str, data: bytes, text: str) -> dict:
+async def deliver_page(wolt: str, name: str, data: bytes, text: str, meta: dict | None = None) -> dict:
     """HTML as a page (a card that opens full screen in the phone, sandboxed), or as a file when it's too big for one."""
     who, place = where(wolt)
     if len(data) <= PAGE_MAX:
         html = data.decode("utf-8", "replace")
         found = TITLE.search(html)
         title = re.sub(r"\s+", " ", found.group(1)).strip()[:80] if found else name.rsplit(".", 1)[0]
-        return await call(who, "POST", "/lodge/page", {"html": html, "title": title or name, "text": text, **place})
-    query = urllib.parse.urlencode({"name": name, "text": text, **place})
+        return await call(who, "POST", "/lodge/page", {"html": html, "title": title or name, "text": text, **({"meta": meta} if meta else {}), **place})
+    query = urllib.parse.urlencode({"name": name, "text": text, **({"meta": json.dumps(meta)} if meta else {}), **place})
     return await call(who, "POST", f"/lodge/files?{query}", data)
 
 
-async def deliver_file(wolt: str, text: str, frame: dict) -> dict:
+async def deliver_file(wolt: str, text: str, frame: dict, meta: dict | None = None) -> dict:
     """notify --file: an HTML file becomes a page (a card in the chat that opens full screen in the phone, sandboxed);
     anything else, or a page too big for one, goes up as a file the phone shows inline (pictures, PDFs) or to save."""
     data = await asyncio.to_thread(Path(frame["path"]).read_bytes)
     name = Path(str(frame.get("filename") or "file")).name[:120] or "file"
     who, place = where(wolt)
     if name.lower().endswith((".html", ".htm")):
-        return await deliver_page(wolt, name, data, text)
-    query = urllib.parse.urlencode({"name": name, "text": text, **place})
+        return await deliver_page(wolt, name, data, text, meta)
+    query = urllib.parse.urlencode({"name": name, "text": text, **({"meta": json.dumps(meta)} if meta else {}), **place})
     return await call(who, "POST", f"/lodge/files?{query}", data)
 
 
@@ -791,25 +791,25 @@ async def on_send(frame: dict) -> dict:
             pass
     wolt = chat
     text = re.sub(rf"^\S+ {re.escape(me)}: ", "", body.strip(), count=1)  # the lodge's "🦝 softie: ": the room shows who
-    # Which session this chat talks to is the lodge's word (quiet, switched), never the sender's: a line from another
-    # session of the wolt lands here without moving the chat, so it is marked as that ("from"), and the chat keeps
-    # naming the session the owner's next message will reach. Only a chat with no session known yet takes the sender's.
+    # Which session this chat talks to is the lodge's word (quiet, switched), never the sender's. A line, a file or a
+    # page from the chat's own session says so ("session"); from any other session, or while the lodge hasn't named
+    # one yet, it only says who wrote it ("from"): nothing here moves the chat or guesses who it talks to.
     known = STATE.setdefault(chat, {}).get("session") or ""
-    mine = bool(session) and wolt_of(session) == me and known in ("", session)
-    if mine:
-        STATE[chat].update(session=session, terminal=link if link.startswith("https://") else "")
+    mine = bool(session) and session == known and wolt_of(session) == me
+    meta = {"via": f"notify ({frame['method']})", **({"session": known} if known else {}), **({} if mine or not session else {"from": session})}
+    if mine and link.startswith("https://"):
+        STATE[chat]["terminal"] = link  # its own session's terminal, for the lodge's later lines in this chat
     try:
         if frame["method"] == "document":
-            sent = await deliver_file(wolt, text, frame)
+            sent = await deliver_file(wolt, text, frame, meta)
             return {"status": "delivered", "message_id": str(sent.get("id") or "")}
         # A voice note: the room reads the words aloud itself, in the wolt's own room voice.
         sent = await post(wolt, text, voice=frame["method"] == "voice",
-                          meta={"via": f"notify ({frame['method']})", **({"session": session} if mine else {"from": session} if session else {})},
-                          terminal=link if mine else "")
+                          meta=meta, terminal=link if mine else "")
         for path in site_pages(me, text):  # its own pages, linked: shown right in the phone
             data = await asyncio.to_thread(fetch_site, path)
             if data:
-                await deliver_page(wolt, path.rsplit("/", 1)[-1], data, "")
+                await deliver_page(wolt, path.rsplit("/", 1)[-1], data, "", meta)
     except NoChat as exc:
         return {"status": "refused", "error": str(exc)}
     except TimeoutError as exc:
