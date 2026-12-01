@@ -276,14 +276,23 @@ def asks(m, wolt, owner):
         m.get("kind") == "human" and canon(m.get("email") or "") == canon(owner) and bool(re.search(rf"\b{re.escape(wolt)}\b", low)))
 
 
+def group_targets(text, g):
+    """Who a group message is for: the members it @names, else the lead; nobody when it @names someone who isn't in
+    the group. The lodge connector decides this when it hands the message over (its targets_of): this reads the text the
+    same way (whole handles, no code, no quoted lines), and tests/test_lodge_groups.py holds the two together."""
+    members = {w.lower(): w for w in g["members"]}
+    text = re.sub(r"`[^`\n]*`", " ", re.sub(r"```.*?(```|$)", " ", text or "", flags=re.S))
+    text = "\n".join(line for line in text.split("\n") if not line.lstrip().startswith(">"))
+    named = [n.rstrip(".").lower() for n in re.findall(r"(?<![A-Za-z0-9_.@-])@([A-Za-z0-9][A-Za-z0-9_.-]*)", text)]
+    if any(n not in members for n in named):
+        return []
+    return list(dict.fromkeys(members[n] for n in named)) or [w for w in g["members"] if w == g["lead"]]
+
+
 def group_asks(m, wolt, g):
-    """In a group, who a message is for: the members it @names, else the lead. Only a person's message asks anyone,
-    and a name said without @ counts for nothing: the other members read along but are handed nothing, so they must
-    not show working."""
-    if not g or g["closed"] or m.get("kind") != "human":
-        return False
-    named = [w for w in g["members"] if tagged(m, w)]
-    return wolt in named if named else wolt == g["lead"]
+    """Whether a group's message is for this wolt. Only a person's message is for anyone; the other members read along
+    but are handed nothing, so they must not show working."""
+    return bool(g) and not g["closed"] and m.get("kind") == "human" and wolt in group_targets(m.get("text"), g)
 
 
 def tagged(m, wolt):
@@ -365,12 +374,13 @@ def mark_asked(text, email, tid=None, start=None):
     """Tagged wolts light up the moment the message lands, even before their connector picks it up. start: a main-chat
     message, which starts a chat of its own: they light up in that chat, where the person now is."""
     with tx() as c:
-        g = group_of(tid, c)
+        at = tid or (start or {}).get("id")  # a group's opening message is its thread
+        g = group_of(at, c)
         for l in wolts():
             m = {**(start or {}), "kind": "human", "email": email, "text": text}
             if g:  # a group: only who it is for, whoever else it names
                 if not l["paused"] and group_asks(m, l["wolt"], g):
-                    set_working(c, l["wolt"], ASKED_FOR, tid)
+                    set_working(c, l["wolt"], ASKED_FOR, at)
             elif not l["paused"] and asks(m, l["wolt"], l["owner"]) and (hears(tid, l["wolt"]) if tid else hears_main(m, l["wolt"])):
                 set_working(c, l["wolt"], ASKED_FOR, tid or (start or {}).get("id"))
 
@@ -1748,8 +1758,8 @@ def for_wolt(req, l):
                 of = message(r.get("of") or "") if r.get("wolt") == l["wolt"] else None
                 return bool(of) and heard(of, l["wolt"])
             new = [m if m["kind"] != "reaction" or felt(m) else {"n": m["n"], "id": m["id"], "at": m["at"], "kind": "unheard"} for m in new]
-            grouped = {t: group_of(t) for t in {m["thread"] for m in new if m.get("thread")}}
-            group = lambda m: grouped.get(m.get("thread"))  # a group's message lights only who it is for (group_asks)
+            grouped = {t: group_of(t) for t in {m.get("thread") or m["id"] for m in new}}  # a group's opening message is its thread
+            group = lambda m: grouped.get(m.get("thread") or m["id"])  # a group's message lights only who it is for (group_asks)
             fresh = [m for m in new if m.get("at", 0) > time.time() - 60 and m.get("text") and (group_asks(m, l["wolt"], group(m)) if group(m) else (
                 m["kind"] == "human" or (m["kind"] == "wolt" and m.get("wolt") != l["wolt"] and asks(m, l["wolt"], l["owner"]))))]  # a reaction lights nothing: what it means is the agent's to say
             def lit(m):  # how long it shows working
