@@ -19,7 +19,7 @@ import { AddAgentSheet } from "./AddAgent";
 import { ThreadWho } from "./ThreadWho";
 import { NewChatSheet, ToSheet } from "./NewChat";
 import { Home, chatsByWolt } from "./Home";
-import { StatusBoard, StatusLine, type Event as StatusEvent } from "./Status";
+import { StatusBoard, StatusLine, WoltBoard, type Event as StatusEvent } from "./Status";
 import { InboxSheet, ThreadFooter, chatRows, threadColor, threadTitle, threadWallpaper, ThreadHat, nameChats, named, useChatsHome, unread, rootFresh, useSeen } from "./Threads";
 import { Menu } from "./Menu";
 import { PageViewer } from "./Page";
@@ -601,7 +601,7 @@ export function App() {
   const [micBlocked, setMicBlocked] = useState(false);  // the phone said no to the mic: offer to ask again, or reload
   const [viewing, setViewing] = useState<{ urls: string[]; names?: string[]; at: number } | null>(null);
   const [paging, setPaging] = useState("");  // the page open full screen, by id
-  const [board, setBoard] = useState<{ wolt: string; thread: string; history: StatusEvent[] | null } | null>(null);  // a lodge phone: a wolt's board, open
+  const [board, setBoard] = useState<{ wolt: string; thread: string; history: StatusEvent[] | null; plain?: boolean } | null>(null);  // a lodge phone: a wolt's board, open (plain: its words and history, not its page)
   // the desk: on a wide screen, your wolts' terminals beside the chat (Desk.tsx). Remembered on this computer.
   const wide = typeof window !== "undefined" && window.matchMedia("(min-width: 1100px)").matches;
   const DESK_BUTTON = false;  // the terminals' button is hidden while the desk is experimental; the desk itself still works (localStorage "desk")
@@ -1112,8 +1112,11 @@ export function App() {
         </div>
       </div>}
       {viewing && <Viewer urls={viewing.urls} names={viewing.names} at={viewing.at} close={() => setViewing(null)} />}
-      {board && state.status?.[board.wolt] && <StatusBoard wolt={board.wolt} face={woltFace(board.wolt, state.members.wolts.find((x) => x.wolt === board.wolt)?.creature)} status={state.status[board.wolt]}
-        history={board.history} answer={(text) => sayIn(board.thread, text)} close={() => setBoard(null)} />}
+      {board && state.status?.[board.wolt] && (state.status[board.wolt].board && !board.plain
+        ? <WoltBoard wolt={board.wolt} face={woltFace(board.wolt, state.members.wolts.find((x) => x.wolt === board.wolt)?.creature)}
+            answer={(text) => sayIn(board.thread, text)} close={() => setBoard(null)} fallback={() => setBoard({ ...board, plain: true })} />
+        : <StatusBoard wolt={board.wolt} face={woltFace(board.wolt, state.members.wolts.find((x) => x.wolt === board.wolt)?.creature)} status={state.status[board.wolt]}
+            history={board.history} answer={(text) => sayIn(board.thread, text)} close={() => setBoard(null)} />)}
       {paging && <PageViewer key={paging} id={paging} mark={state.pages?.[paging]} ctx={ctx} close={() => setPaging("")} />}
     </div>
   );

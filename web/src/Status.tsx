@@ -2,10 +2,12 @@
 // Telegram): what it's on now, and how many things wait on you. Tap it: a board drops down with what it's waiting on
 // you for (answers you tap, sent as your message with the question quoted above it, so the wolt knows which one) and
 // what's next. The wolt keeps it itself (wolt/site/status.json); the room reads it and sends words only.
-import { useEffect, useState } from "react";
-import { ChevronRight, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ChevronRight, LayoutDashboard, X } from "lucide-react";
+import { linkOf, sayOf, sealed } from "./pages.js";
+import { LinkAsk } from "./Page";
 
-export type Status = { now: string; waiting: { ask: string; choices: string[] }[]; next: string[]; live?: string[] };
+export type Status = { now: string; waiting: { ask: string; choices: string[] }[]; next: string[]; live?: string[]; board?: string };
 // the board's history: what the room wrote down when the wolt's status changed, and your answers from the chat
 export type Event = { at: number; kind: "now" | "asked" | "shipped" | "you"; text: string; ask?: string };
 
@@ -28,6 +30,8 @@ export function StatusLine({ wolt, status, answer, lastAt, onBoard }: { wolt: st
         <span className="min-w-0 truncate text-[12.5px] text-ink">{status.now || "—"}</span>
         {waiting > 0 && <span className="flex-none rounded-full bg-[#fbf1dc] text-[#9a6b0c] text-[10.5px] font-bold px-1.5 py-px">{waiting} for you</span>}
       </button>
+      {onBoard && <button type="button" aria-label={`${wolt}'s board`} onClick={() => { setOpen(false); onBoard(); }}
+        className="flex-none h-6 -my-1 inline-flex items-center gap-1 rounded-full border border-line bg-white px-2 text-[11.5px] font-semibold text-acc cursor-pointer active:scale-95 transition-transform"><LayoutDashboard size={12} />Board</button>}
       <button type="button" aria-label="Hide the status" onClick={() => hide(true)} className="flex-none w-6 h-6 -my-1 grid place-items-center rounded-full border-0 bg-transparent text-dim cursor-pointer active:bg-[#18100a14]"><X size={13} /></button>
     </span>
     {/* the board: drops over the chat from the bar, same paper as the bar, so it reads as the bar unfolding */}
@@ -43,6 +47,52 @@ export function StatusLine({ wolt, status, answer, lastAt, onBoard }: { wolt: st
         <span>📋 Board &amp; history</span><ChevronRight size={16} /></button>}
     </div>}
   </>;
+}
+
+// The wolt's own board: a page it keeps on its site for you (anything it wants to show: what needs you, pull requests,
+// tables, pictures), opened sealed like any page. A button in it can offer an answer (data-say): the words are shown
+// here first and go into the chat only when you tap Send.
+export function WoltBoard({ wolt, face, answer, close, fallback }: { wolt: string; face: string; answer: (text: string) => void; close: () => void; fallback: () => void }) {
+  const [html, setHtml] = useState<string | null>(null), [gone, setGone] = useState(false), [ask, setAsk] = useState(""), [say, setSay] = useState("");
+  const frame = useRef<HTMLIFrameElement>(null);
+  const load = () => fetch(`/api/board?wolt=${encodeURIComponent(wolt)}`).then((r) => r.ok ? r.json() : Promise.reject()).then((d) => { setHtml(sealed(d.html || "")); setGone(false); }).catch(() => setGone(true));
+  useEffect(() => { load(); }, [wolt]);
+  useEffect(() => {
+    const hear = (e: MessageEvent) => {
+      const d = e.data;
+      if (!frame.current || e.source !== frame.current.contentWindow || !d || d.shellphone !== 1) return;  // only this board's frame
+      const link = linkOf(d), words = sayOf(d);
+      if (link) setAsk(link); else if (words) setSay(words);
+    };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    addEventListener("message", hear); addEventListener("keydown", key);
+    return () => { removeEventListener("message", hear); removeEventListener("keydown", key); };
+  }, []);
+  return <div role="dialog" aria-label={`${wolt}'s board`} className="fixed inset-0 z-[2900] flex flex-col bg-paper animate-[rise_.2s_cubic-bezier(.2,.8,.2,1)]">
+    <div className="flex-none flex items-center gap-2.5 border-b border-line bg-panel px-4 pb-2 pt-[max(10px,env(safe-area-inset-top))]">
+      <img src={face} alt="" className="pixel w-9 h-9 flex-none" />
+      <div className="min-w-0 flex-1"><div className="truncate text-base font-semibold">{wolt}'s board</div>
+        <div className="truncate font-mono text-[11px] text-dim">kept by {wolt} for you</div></div>
+      <button type="button" onClick={load} className="flex-none h-8 px-2.5 rounded-full border border-line bg-white text-[12px] font-semibold text-dim cursor-pointer">Refresh</button>
+      <button type="button" onClick={fallback} className="flex-none h-8 px-2.5 rounded-full border border-line bg-white text-[12px] font-semibold text-dim cursor-pointer">History</button>
+      <button type="button" aria-label="Close the board" onClick={close} className="grid h-10 w-10 flex-none place-items-center border-0 bg-transparent text-dim cursor-pointer"><X size={22} /></button>
+    </div>
+    {html !== null ? <iframe ref={frame} title={`${wolt}'s board`} srcDoc={html} sandbox="allow-scripts" referrerPolicy="no-referrer" allow="" className="min-h-0 flex-1 border-0 bg-white" />
+      : <div className="flex-1 grid place-items-center font-mono text-sm text-dim">{gone ? "No board to show right now." : "…"}</div>}
+    {say && <div className="fixed inset-0 z-[3000] flex items-end justify-center" onClick={() => setSay("")}>
+      <div className="absolute inset-0 bg-[#18100a40] animate-[fadein_.12s_ease-out]" />
+      <div role="dialog" aria-label="Send this?" onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-[480px] m-2 mb-[max(8px,env(safe-area-inset-bottom))] rounded-2xl bg-paper border border-line p-4 shadow-[0_12px_40px_#18100a40] animate-[rise_.18s_cubic-bezier(.2,.8,.2,1)]">
+        <div className="text-[13px] text-dim">Send to {wolt}, as your message</div>
+        <div className="mt-1 text-[16px] font-semibold whitespace-pre-wrap break-words max-h-[40vh] overflow-auto">{say}</div>
+        <div className="flex gap-2 mt-3.5">
+          <button type="button" onClick={() => setSay("")} className="flex-1 h-11 rounded-xl border border-line bg-white text-[15px] font-semibold cursor-pointer">Cancel</button>
+          <button type="button" onClick={() => { const t = say; setSay(""); answer(t); close(); }} className="flex-1 h-11 rounded-xl border-0 bg-acc text-white text-[15px] font-semibold cursor-pointer">Send</button>
+        </div>
+      </div>
+    </div>}
+    {ask && <LinkAsk url={ask} close={() => setAsk("")} />}
+  </div>;
 }
 
 const DOT: Record<Event["kind"], string> = { now: "#2f9e5b", asked: "#d99a1e", you: "#c4531e", shipped: "#3b6ea8" };

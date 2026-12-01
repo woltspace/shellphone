@@ -1157,7 +1157,25 @@ def check_status(d):
                       for w in some(d.get("waiting"))[:3] if isinstance(w, dict) and words(w.get("ask"), 200)]
     out["next"] = [words(n, 120) for n in some(d.get("next"))[:6] if words(n, 120)]
     out["live"] = [words(n, 120) for n in some(d.get("live"))[:8] if words(n, 120)]
-    return out if out["now"] or out["waiting"] or out["next"] or out["live"] else None
+    # its board: a page of its own on its site (a file name there, nothing else), which the phone opens sealed
+    board = d.get("board")
+    if isinstance(board, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,60}\.html", board):
+        out["board"] = board
+    return out if out["now"] or out["waiting"] or out["next"] or out["live"] or out.get("board") else None
+
+
+def wolt_board(wolt):
+    """A lodge phone: the wolt's board, a page it keeps on its own site and names in its status ("board": "board.html").
+    Its HTML, read from the host's own lodge each time it is opened, or None. The phone draws it sealed, like any page."""
+    name = (wolt_statuses().get(wolt) or {}).get("board")
+    if not name:
+        return None
+    try:
+        with urllib.request.urlopen(LODGE_API + f"/wolt/{urllib.parse.quote(wolt)}/site/{name}", timeout=4) as r:
+            html = r.read(PAGE_HTML + 1)
+    except Exception:
+        return None
+    return html.decode("utf-8", "replace") if len(html) <= PAGE_HTML else None
 
 
 def log_status(wolt, got):
@@ -1955,6 +1973,11 @@ def for_person(req, email):
             if not lodge_page() or email != host():
                 return reply(404, {"error": "not found"})
             return reply(200, {"history": status_history(q.get("wolt", [""])[0])})
+        if path == "/api/board":  # a lodge phone: one wolt's board page (the host only)
+            if not lodge_page() or email != host():
+                return reply(404, {"error": "not found"})
+            html = wolt_board(q.get("wolt", [""])[0])
+            return reply(200, {"html": html}) if html is not None else reply(404, {"error": "no board"})
         if path == "/api/page":  # a page someone opens: its HTML and its changes (see /lodge/page)
             view = page_view(q.get("id", [""])[0], after, int(q.get("v", ["0"])[0] or 0))
             return reply(200, view) if view else reply(404, {"error": "there's no such page"})
