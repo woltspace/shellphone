@@ -32,6 +32,19 @@ TTS_MODEL = os.environ.get("SHELLPHONE_TTS_MODEL", "pocket")
 SPEECH_KEY = os.environ.get("SHELLPHONE_SPEECH_KEY", "")  # for a hosted speech service; sent as a Bearer token
 LOCK = threading.RLock()
 DEV = False
+
+
+def lodge_phone():
+    """This room is a lodge phone (SHELLPHONE_LODGE, set by `lodgephone serve`): one person and their own wolts, a
+    chat per wolt, only behind that person's login. Everything a lodge phone does differently asks here, or lodge_page."""
+    return bool(os.environ.get("SHELLPHONE_LODGE"))
+
+
+def lodge_page():
+    """The page draws itself as a lodge phone ("lodge" in /api/state), and the host may use what only that page has
+    (its home screen, sessions, groups). Also in --dev, which is how the lodge phone's page is worked on and tested."""
+    return lodge_phone() or DEV
+
 LINKER = None  # set by the `shellphone` command: the room's switch between "only on this computer" and "linked" (info, on, off)
 OUTSIDE = None  # set by the `shellphone` command while the room is linked through a tunnel (shellphone/outside.py): its address there, and who each outside link belongs to
 CORE = None  # set by the `shellphone` command: the room's rules, who may do what (shellphone/core.py). Every door asks it
@@ -344,7 +357,7 @@ def main_wolt():
 def chat_main():
     """Who a new chat includes by itself. A lodge phone has no main agent: every chat is you and the wolt you picked,
     so nobody joins it unasked (the room may still keep a main wolt for its own bookkeeping)."""
-    return None if os.environ.get("SHELLPHONE_LODGE") else main_wolt()
+    return None if lodge_phone() else main_wolt()
 
 
 def keep_main(c):
@@ -364,7 +377,7 @@ def hears_main(m, wolt):
         picked = q("select state from thread_who where thread = ? and wolt = ?", m["id"], wolt)
         if picked:
             return picked[0]["state"] == "in"
-    if os.environ.get("SHELLPHONE_LODGE"):  # a lodge phone: only the wolts the chat was started with, or tagged
+    if lodge_phone():  # a lodge phone: only the wolts the chat was started with, or tagged
         return tagged(m, wolt)
     main = main_wolt()
     return not main or wolt == main or tagged(m, wolt)
@@ -540,7 +553,7 @@ def where_in(tid, wolt):
     row = q("select state from thread_who where thread = ? and wolt = ?", tid, wolt)
     if row:
         return row[0]["state"]
-    if os.environ.get("SHELLPHONE_LODGE"):  # a lodge phone: every chat is you and one wolt, the main one included
+    if lodge_phone():  # a lodge phone: every chat is you and one wolt, the main one included
         return None
     return "in" if wolt == main_wolt() else None  # the main agent: in every thread unless switched off there
 
@@ -1829,19 +1842,19 @@ def for_person(req, email):
             got, rx = reactions_since(int(rx) if rx.isdigit() else 0, {m["id"] for m in sent})
             if q.get("here") == ["1"]:  # the page is on screen: it sees new messages itself
                 ACTIVE[email] = time.time()
-            return reply(200, {"version": page_version(), "title": title(), "me": email, "host": host(), "members": members(), "working": working_now(), "working_in": working_in_now(), "unreachable": unreachable_now(), "seen": receipts(), "pages": pages_now(), "who": who_now(), "who_default": WHO_DEFAULT, "main": chat_main(), "looks": looks_now(), "faces": faces_now(), "names": chat_names(), **({"groups": {g["thread"]: g for g in groups_now()}} if os.environ.get("SHELLPHONE_LODGE") or DEV else {}), "reactions": got, "rx": rx, **desk_for(email), "terminals": terminals() if email and email == host() else {}, **({"layout": layout_now(), **({"active": active_wolts(), "status": wolt_statuses()} if email == host() else {})} if os.environ.get("SHELLPHONE_LODGE") or DEV else {}), "messages": sent})
+            return reply(200, {"version": page_version(), "title": title(), "me": email, "host": host(), "members": members(), "working": working_now(), "working_in": working_in_now(), "unreachable": unreachable_now(), "seen": receipts(), "pages": pages_now(), "who": who_now(), "who_default": WHO_DEFAULT, "main": chat_main(), "looks": looks_now(), "faces": faces_now(), "names": chat_names(), **({"lodge": True, "groups": {g["thread"]: g for g in groups_now()}} if lodge_page() else {}), "reactions": got, "rx": rx, **desk_for(email), "terminals": terminals() if email and email == host() else {}, **({"layout": layout_now(), **({"active": active_wolts(), "status": wolt_statuses()} if email == host() else {})} if lodge_page() else {}), "messages": sent})
         if path == "/api/sessions":  # a lodge phone: one wolt's sessions, for its card (the host's own lodge: the host only)
-            if not (os.environ.get("SHELLPHONE_LODGE") or DEV) or email != host():
+            if not lodge_page() or email != host():
                 return reply(404, {"error": "not found"})
             got = wolt_sessions(q.get("wolt", [""])[0])
             return reply(200, {"sessions": got}) if got is not None else reply(502, {"error": "the lodge isn't answering"})
         if path == "/api/apps":  # a lodge phone: the lodge's apps, for the tray (the host only)
-            if not (os.environ.get("SHELLPHONE_LODGE") or DEV) or email != host():
+            if not lodge_page() or email != host():
                 return reply(404, {"error": "not found"})
             got = lodge_apps()
             return reply(200, {"apps": got}) if got is not None else reply(502, {"error": "the lodge isn't answering"})
         if path == "/api/status/history":  # a lodge phone: one wolt's board history (the host only)
-            if not (os.environ.get("SHELLPHONE_LODGE") or DEV) or email != host():
+            if not lodge_page() or email != host():
                 return reply(404, {"error": "not found"})
             return reply(200, {"history": status_history(q.get("wolt", [""])[0])})
         if path == "/api/page":  # a page someone opens: its HTML and its changes (see /lodge/page)
@@ -1973,7 +1986,7 @@ def for_person(req, email):
             if any(st != stands(w) and not may_switch(email, w) for w, st in who.items()):
                 return reply(403, {"error": "only the room's host, or the agent's own keeper, can do that"})
             ins = [w for w, st in who.items() if st == "in"]
-            grouped = ins if (os.environ.get("SHELLPHONE_LODGE") or DEV) and email == host() and len(ins) >= 2 and data.get("group") is True else None
+            grouped = ins if lodge_page() and email == host() and len(ins) >= 2 and data.get("group") is True else None
             return reply(200, append(who=who, group=grouped, kind="human", email=email, text=text, **spot,
                                      **({"cid": cid} if named else {}), **({"title": named_as} if named_as else {})))
     if path == "/api/voice":
@@ -2204,9 +2217,9 @@ def main():
             sys.exit(f"room.py can't find the room's rules (shellphone/core.py): {exc}. Run it from a complete checkout of shellphone "
                      "(room.py with the shellphone folder next to it), or use the installed package (uvx shellphone).")
         print(f"shellphone room on http://127.0.0.1:{a.port}" + (" (dev: pick who you are with ?as=EMAIL)" if DEV else ""), flush=True)
-        if os.environ.get("SHELLPHONE_LODGE") and DEV:
+        if lodge_phone() and DEV:
             sys.exit("SHELLPHONE_LODGE is set: --dev (pick who you are with ?as=) is off for a lodge phone.")
-        if os.environ.get("SHELLPHONE_LODGE") and not (ACCESS_TEAM and ACCESS_AUD):  # a lodge phone holds your wolts: no login check, no room
+        if lodge_phone() and not (ACCESS_TEAM and ACCESS_AUD):  # a lodge phone holds your wolts: no login check, no room
             sys.exit("SHELLPHONE_LODGE is set, so this room opens only behind Cloudflare Access: set SHELLPHONE_ACCESS_TEAM and "
                      "SHELLPHONE_ACCESS_AUD (the team domain and the Access app's AUD tag).")
         if not DEV and not (ACCESS_TEAM and ACCESS_AUD):
