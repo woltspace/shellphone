@@ -161,13 +161,26 @@ def phone_kind(app_dir: Path) -> str:
     return "package" if "lodgephone serve" in start else "clone" if "SHELLPHONE_LODGE=1" in start else ""
 
 
+def running() -> bool:
+    mine = next((x for x in lodge("GET", "/apps") or [] if x.get("name") == APP), None)
+    return bool(mine and (mine.get("running") or mine.get("pid")))
+
+
 def relaunch(app_dir: Path, source: str) -> bool:
     """A package phone runs what this run was asked to install: its room, its page and the connector copied beside
-    them always come from the same version. Whether the manifest changed (then the app must be restarted)."""
+    them always come from the same version. Whether it changed.
+
+    The app is stopped BEFORE its manifest is rewritten, and the manifest says the new version only once nothing
+    runs the old one. So a run that fails half way can't leave an old room running under a manifest that already
+    names the new one: the next run still sees the old line and does it again."""
     file = app_dir / "woltspace.json"
     manifest = json.loads(file.read_text())
     if manifest.get("start") == launcher(source):
         return False
+    if running():
+        lodge("POST", f"/apps/{APP}/stop")
+        if running():
+            die("the phone didn't stop, so it still runs its old version: nothing changed. Stop the lodgephone app, then run this again.")
     manifest["start"] = launcher(source)
     file.write_text(json.dumps(manifest, indent=2) + "\n")
     return True
@@ -217,7 +230,6 @@ def up(a):
 
     # 1. the phone
     apps = lodge("GET", "/apps") or []
-    changed = False
     if not app_dir.exists():
         say(f"1. The phone: {app_dir}")
         app_dir.mkdir(parents=True)
@@ -266,10 +278,15 @@ def up(a):
     dest = wd / ".space" / "connectors" / CONNECTOR
     if clone and dest.exists():
         say(f"3. Connector in {dest}: kept (it goes with the clone's room)")
-        return finish(a, wd, changed)
+        return finish(a, wd)
+    # a clone's connector is the clone's own: this package's may be newer than the clone's room
+    source = next((d for d in ([app_dir / "lodgephone" / "connector" / CONNECTOR] if clone else
+                               [HERE / "connector" / CONNECTOR, HERE.parent / "connector" / CONNECTOR]) if d.exists()), None)
+    if not source:
+        die(f"the phone at {app_dir} is a clone of the repo with no connector in it, and this package's connector may not match "
+            f"its room: nothing more changed. Update the clone (git pull in {app_dir}), then run this again.")
     if dest.exists():
         shutil.rmtree(dest)
-    source = next(d for d in (HERE / "connector" / CONNECTOR, HERE.parent / "connector" / CONNECTOR) if d.exists())  # installed, or a checkout
     shutil.copytree(source, dest, ignore=shutil.ignore_patterns("__pycache__"))
     config_file = wd / ".space" / "platform" / "config.json"
     config = json.loads(config_file.read_text()) if config_file.exists() else {}
@@ -278,17 +295,12 @@ def up(a):
     config_file.write_text(json.dumps(config, indent=2) + "\n")
     say(f"3. Connector in {dest}, on for {owner}")
 
-    finish(a, wd, changed)
+    finish(a, wd)
 
 
-def finish(a, wd: Path, changed: bool):
-    # 4. start it (again, when what it runs changed)
-    mine = next((x for x in lodge("GET", "/apps") or [] if x.get("name") == APP), None)
-    running = bool(mine and (mine.get("running") or mine.get("pid")))
-    if running and changed:
-        lodge("POST", f"/apps/{APP}/stop")
-        running = False
-    if not running:
+def finish(a, wd: Path):
+    # 4. start it (a phone whose version changed was stopped in step 1)
+    if not running():
         lodge("POST", f"/apps/{APP}/start")
     # Reachable at its address, behind the lodge's Cloudflare login. Only on a lodge with its own tunnel: without one
     # the lodge would hand the app a throwaway public address, where no login the phone trusts can ever be shown.
