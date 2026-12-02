@@ -1,5 +1,5 @@
 // The room's log, as the page sees it. The room server is the only truth: this file only reads /api/state and posts back.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { call, needsName, onRelayNews, relayRoom } from "./relay";
 
 export type Person = { email: string; name: string; color: string; guest?: boolean };  // guest: came in with the invite link, name not checked
@@ -12,10 +12,12 @@ export type Msg = {
   n: number; id: string; cid?: string; title?: string; at: number; kind: "human" | "wolt" | "patch" | "activity";  // activity: "maya made 3 changes to …", said by the room
   email?: string; wolt?: string; owner?: string; creature?: string;
   text?: string; audio?: string; seconds?: number; files?: FileInfo[]; file?: FileInfo; card?: CardNode; of?: string; page?: PageRef; activity?: Activity;
+  terminal?: string; meta?: Record<string, string>;  // from a lodge connector: its session's terminal ("Open terminal") and what it knows of it ("Info")
   localUrl?: string; pending?: boolean; failed?: boolean; thread?: string; progress?: string;  // progress: a note on its way ("sending 40%")
 };
 export type Tab = { slug: string; title: string; v: number };
 export type State = {
+  cached?: boolean;  // a lodge phone: what this phone remembered from last time, shown until the room answers
   version?: string; title: string; me: string; host?: string;  // host: the person who can pause or remove any agent
   guest_agents?: boolean;  // through the relay: whether guests may bring their own agents (the host turns it off or on)
   members: { people: Person[]; wolts: Wolt[] };
@@ -30,6 +32,7 @@ export type State = {
   reactions?: Record<string, { who: string; emoji: string }[]>;  // per message: who reacted ("p:email" or "w:agent") and with what
   faces?: Record<string, string>;  // what each person wears, by email: "hat-<id>"
   terminals?: Record<string, string>;  // for the host only: a link to each of their wolts' terminals on their own lodge
+  layout?: import("./Home").Block[]; active?: string[]; status?: Record<string, import("./Status").Status>;  // a lodge phone: the wolts with a live session now, and what each says it is on  // a lodge phone: its home screen's blocks (Home.tsx)
   main?: string | null;  // the room's main agent: in every thread, and may flip anyone's switch when a person asks it to  // where each agent is working: thread ids, "" for the main chat  // an agent with no switch in a thread: in it (like before threads had switches) or out of it
 };
 
@@ -68,12 +71,37 @@ export async function say(url: string, init: RequestInit): Promise<string | null
 export const sendText = (text: string, thread?: string) =>
   say("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, cid: Math.random().toString(36).slice(2, 12), ...(thread ? { thread } : {}) }) });  // a cid: sent twice, it lands once
 
+// A lodge phone (one owner, their own wolts) remembers its last screen on the phone: opened again, it shows that at once
+// (faces, chats, the last messages) while it asks the room for what's new. A shared room never does: whoever opens
+// it next on this browser could be someone else.
+const SNAP = "lodge-snapshot", SNAP_MSGS = 150;
+function snapshot(): { state: State; msgs: Msg[] } | null {
+  if (relayRoom) return null;
+  try { const d = JSON.parse(localStorage.getItem(SNAP) || "null"); return d?.state?.layout ? d : null; } catch { return null; }
+}
+
+// The iPhone's home-screen app: its own edge swipe goes back through the browser's history, on top of the page's own
+// swipe back (useSwipeBack). Both at once draw two screens sliding apart, one of them an old snapshot. There, the page
+// keeps no history steps of its own and its swipe is the only one.
+export const iosApp = typeof navigator !== "undefined" && (navigator as { standalone?: boolean }).standalone === true;
+
 export function useRoom() {
-  const [state, setState] = useState<State>({ title: "shell", me: "", members: { people: [], wolts: [] }, working: {}, seen: {}, tabs: [] });
-  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [snap] = useState(snapshot);
+  const [state, setState] = useState<State>(() => snap ? { ...snap.state, cached: true } : { title: "shell", me: "", members: { people: [], wolts: [] }, working: {}, seen: {}, tabs: [] });
+  const [msgs, setMsgs] = useState<Msg[]>(() => snap?.msgs || []);
+  useEffect(() => {  // remembered a moment after each answer (the room answers every 2 s at most)
+    if (relayRoom || !state.layout || state.cached) return;
+    const t = window.setTimeout(() => {
+      const keep = msgs.filter((m) => !m.pending && !m.failed && m.kind !== "activity").slice(-SNAP_MSGS).map(({ localUrl: _, ...m }) => m);
+      const { reactions: _r, cached: _c, ...rest } = state;
+      try { localStorage.setItem(SNAP, JSON.stringify({ state: rest, msgs: keep })); } catch { /* full or private: just slower next time */ }
+    }, 800);
+    return () => clearTimeout(t);
+  }, [state, msgs]);
   const [error, setError] = useState("");
   const [link, setLink] = useState<"live" | "retry" | "down">("retry");  // the page's line to the room, for the dot in the top bar
   const after = useRef(0), version = useRef<string | undefined>(undefined);
+  const ask = useRef<() => Promise<void>>(() => Promise.resolve());  // ask the room now (pull to refresh): settles once it has answered
   const rx = useRef(0), reacted = useRef<Record<string, { who: string; emoji: string }[]>>({});  // reactions: each poll brings only what changed since rx
 
   useEffect(() => {
@@ -83,6 +111,8 @@ export function useRoom() {
     const gone = () => setLink("down"), back = () => { setLink("retry"); kick(); };
     window.addEventListener("offline", gone); window.addEventListener("online", back);
     const kick = () => { if (busy) again = true; else { clearTimeout(timer); poll(); } };
+    let waiting: (() => void)[] = [];
+    ask.current = () => new Promise<void>((res) => { waiting.push(res); kick(); });
     const off = relayRoom ? onRelayNews(kick) : () => {};
     const shown = () => { if (document.visibilityState === "visible") kick(); };
     if (relayRoom) document.addEventListener("visibilitychange", shown);
@@ -92,7 +122,7 @@ export function useRoom() {
       try {
         const url = `/api/state?after=${after.current}&rx=${rx.current}${document.visibilityState === "visible" ? "&here=1" : ""}`;
         const r = await (relayRoom ? call(url) : fetch(url, { cache: "no-store" }));
-        if (r.status === 403) { busy = false; setError("You're not on this room's list."); return; }
+        if (r.status === 403) { busy = false; waiting.splice(0).forEach((f) => f()); setError("You're not on this room's list."); return; }
         const s = (await r.json()) as State & { messages: Msg[]; news?: boolean; rx?: number };
         pushes = !!relayRoom && s.news === true;  // an older host never sends news: keep asking every 2 s
         // a new version of the page: reload, but not in the middle of recording, typing or sending (it waits, then reloads)
@@ -129,6 +159,7 @@ export function useRoom() {
         setError(""); failed = false; misses = 0; setLink(navigator.onLine === false ? "down" : "live");
       } catch { setError("Can't reach the room, trying again…"); failed = true; setLink(++misses >= 3 || navigator.onLine === false ? "down" : "retry"); }
       busy = false;
+      if (!again) { const w = waiting; waiting = []; w.forEach((f) => f()); }
       if (stop) return;
       if (again) { again = false; return kick(); }  // news while asking: what came back may already be old
       timer = window.setTimeout(poll, pushes && !failed ? 30000 : 2000);  // after a failed fetch, try again soon
@@ -139,5 +170,6 @@ export function useRoom() {
   }, []);
 
   const person = (email?: string): Person => state.members.people.find((p) => p.email === email) || { email: email || "", name: email || "?", color: "#8a6a52" };
-  return { state, msgs, setMsgs, error, setError, person, after, link };
+  const refresh = useCallback(() => ask.current(), []);
+  return { state, msgs, setMsgs, error, setError, person, after, link, refresh };
 }

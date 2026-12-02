@@ -90,6 +90,7 @@ create table if not exists page_changes(page text not null, n integer not null, 
                                         primary key(page, n));
 create table if not exists thread_who(thread text not null, wolt text not null, state text not null, primary key(thread, wolt));
 create table if not exists thread_seen(thread text primary key);
+create table if not exists status_log(n integer primary key autoincrement, wolt text not null, at real not null, kind text not null, text text not null);
 create table if not exists working_in(wolt text not null, thread text not null, until real not null, primary key(wolt, thread));
 create table if not exists looks(wolt text primary key, look text not null);
 create table if not exists faces(email text primary key, face text not null);
@@ -310,6 +311,12 @@ def main_wolt():
     return first[0]["wolt"] if first else None
 
 
+def chat_main():
+    """Who a new chat includes by itself. A lodge phone has no main agent: every chat is you and the wolt you picked,
+    so nobody joins it unasked (the room may still keep a main wolt for its own bookkeeping)."""
+    return None if os.environ.get("SHELLPHONE_LODGE") else main_wolt()
+
+
 def keep_main(c):
     """Once the host's first wolt is in, it stays the main agent by name, even when it joins again later."""
     if not c.execute("select 1 from meta where key = 'main'").fetchone():
@@ -327,8 +334,50 @@ def hears_main(m, wolt):
         picked = q("select state from thread_who where thread = ? and wolt = ?", m["id"], wolt)
         if picked:
             return picked[0]["state"] == "in"
+    if os.environ.get("SHELLPHONE_LODGE"):  # a lodge phone: only the wolts the chat was started with, or tagged
+        return tagged(m, wolt)
     main = main_wolt()
     return not main or wolt == main or tagged(m, wolt)
+
+
+# A lodge phone's home screen: blocks, in order. Wolts rearrange it (room.py layout set FILE); it's data, never code: only
+# these blocks, these fields. The page draws it (web/src/Home.tsx).
+BLOCKS = {"strip", "search", "waiting", "working", "grid", "chats"}
+DEFAULT_LAYOUT = [{"type": "strip"}, {"type": "search"}, {"type": "waiting", "title": "Waiting on you"},
+                  {"type": "chats", "title": "Recent", "limit": 30}]
+
+
+def check_layout(layout):
+    """The layout as stored, or a problem. Unknown blocks or fields are refused, not dropped: a wolt hears what it got wrong."""
+    if not isinstance(layout, list) or not 1 <= len(layout) <= 12:
+        return None, "a layout is a list of 1 to 12 blocks"
+    out = []
+    for b in layout:
+        if not isinstance(b, dict) or b.get("type") not in BLOCKS:
+            return None, f"each block is an object whose type is one of {sorted(BLOCKS)}"
+        extra = set(b) - {"type", "title", "wolts", "limit"}
+        if extra:
+            return None, f"unknown fields in a {b['type']} block: {sorted(extra)}"
+        if "title" in b and not (isinstance(b["title"], str) and len(b["title"]) <= 40):
+            return None, "a title is text, up to 40 characters"
+        if "wolts" in b and not (isinstance(b["wolts"], list) and len(b["wolts"]) <= 50 and all(isinstance(w, str) and len(w) <= 64 for w in b["wolts"])):
+            return None, "wolts is a list of up to 50 wolt names"
+        if "limit" in b and not (isinstance(b["limit"], int) and not isinstance(b["limit"], bool) and 1 <= b["limit"] <= 100):
+            return None, "limit is a number from 1 to 100"
+        out.append(b)
+    return out, None
+
+
+def layout_now():
+    row = q("select value from meta where key = 'layout'")
+    return json.loads(row[0]["value"]) if row else DEFAULT_LAYOUT
+
+
+def set_layout(layout):
+    with tx() as c:
+        c.execute("delete from meta where key = 'layout'")
+        if layout is not None:
+            c.execute("insert into meta values ('layout', ?)", (json.dumps(layout),))
 
 
 def set_main(wolt):
@@ -431,7 +480,7 @@ def who_now():
         for row in c.execute("select distinct json_extract(data, '$.thread') as t from messages where json_extract(data, '$.thread') is not null "
                              "and json_extract(data, '$.thread') not in (select thread from thread_seen)").fetchall():
             seed(c, row["t"])
-    out, main = {}, main_wolt()
+    out, main = {}, chat_main()
     for row in q("select thread, wolt, state from thread_who where wolt in (select wolt from wolts) order by thread, rowid"):
         out.setdefault(row["thread"], {})[row["wolt"]] = row["state"]
     if main:  # in every thread by default, unless a person switched it off there
@@ -456,6 +505,8 @@ def where_in(tid, wolt):
     row = q("select state from thread_who where thread = ? and wolt = ?", tid, wolt)
     if row:
         return row[0]["state"]
+    if os.environ.get("SHELLPHONE_LODGE"):  # a lodge phone: every chat is you and one wolt, the main one included
+        return None
     return "in" if wolt == main_wolt() else None  # the main agent: in every thread unless switched off there
 
 
@@ -625,8 +676,10 @@ def data_uri(name):
 
 def page_html():
     """The page with its icon inside it. Phones fetch home-screen icons without your login, and behind Cloudflare
-    that fetch gets the login page instead, so the icon travels in the page itself."""
-    return (HERE / "dist" / "index.html").read_text().replace('href="/icon-180.png?v=conch"', f'href="{data_uri("icon-180.png")}"').encode()
+    that fetch gets the login page instead, so the icon travels in the page itself. So does the loading screen's picture:
+    it shows the moment the page does, with no second trip to the room first."""
+    return (HERE / "dist" / "index.html").read_text().replace('href="/icon-180.png?v=conch"', f'href="{data_uri("icon-180.png")}"') \
+        .replace('src="/icon-512.png"', f'src="{data_uri("icon-512.png")}"').encode()
 
 
 def app_manifest(key=None):
@@ -645,6 +698,22 @@ def app_manifest(key=None):
 # The shape follows Vercel's json-render ({"type", "props", "children"}), but only these blocks exist, so no wolt
 # can put its own code on anyone's phone.
 CARD_BLOCKS = {"Card", "Text", "List", "Buttons", "Link", "Table", "Stats"}
+
+
+def check_extra(data):
+    """What a message carries besides its words, shown in its long-press menu: `terminal` (a link to the agent's session,
+    "Open terminal") and `meta` (a few short strings, "Info"). Both optional; nothing else gets through."""
+    extra, terminal, meta = {}, data.get("terminal"), data.get("meta")
+    if terminal is not None:
+        if not isinstance(terminal, str) or len(terminal) > 500 or not re.fullmatch(r"https://[^\s<>\"']+", terminal):
+            return {}, "terminal is an https link"
+        extra["terminal"] = terminal
+    if meta is not None:
+        if not isinstance(meta, dict) or len(meta) > 12 or not all(
+                isinstance(k, str) and isinstance(v, str) and 0 < len(k) <= 32 and len(v) <= 300 for k, v in meta.items()):
+            return {}, "meta is up to 12 short strings"
+        extra["meta"] = meta
+    return extra, None
 
 
 def check_card(card):
@@ -890,7 +959,7 @@ def transcribe(path):
 
 
 def members():
-    main = main_wolt()
+    main = chat_main()
     return {"people": [{"email": e, **p} for e, p in people().items()],
             "wolts": [{"wolt": l["wolt"], "owner": l["owner"], "creature": l["creature"], "voice": bool(l["voice"]),
                        **({"paused": True} if l["paused"] else {}), **({"main": True} if l["wolt"] == main else {})} for l in wolts()]}
@@ -922,6 +991,127 @@ def rules():
 LODGE_URL = os.environ.get("SHELLPHONE_LODGE_URL", "").rstrip("/")
 LODGE_API = os.environ.get("SHELLPHONE_LODGE_API", "http://127.0.0.1:7777")
 _terminals = {"at": 0.0, "links": {}}
+
+
+_active = {"at": 0.0, "wolts": []}
+
+
+def active_wolts():
+    """A lodge phone: the wolts with a live session on the lodge now (its top bar shows only them). Asked every 15 s at most."""
+    if time.time() - _active["at"] > 15:
+        _active["at"] = time.time()
+        try:
+            with urllib.request.urlopen(LODGE_API + "/sessions?view=lodge", timeout=2) as r:
+                d = json.load(r)
+            _active["wolts"] = sorted({x["wolt"] for x in (d if isinstance(d, list) else d.get("sessions", []))
+                                       if x.get("wolt") and x.get("status") == "running" and x.get("alive") is not False})
+        except Exception:
+            pass  # the lodge isn't answering: keep the last list
+    return _active["wolts"]
+
+
+_status = {"at": 0.0, "all": {}}
+
+
+def check_status(d):
+    """A wolt's status as the phone shows it, or None. Words only (the page draws them as text): now, what it waits on
+    you for (a question and up to 4 answers to tap), next (up to 6)."""
+    if not isinstance(d, dict):
+        return None
+    words = lambda x, n: x.strip()[:n] if isinstance(x, str) and x.strip() else ""
+    out = {"now": words(d.get("now"), 140)}
+    out["waiting"] = [{"ask": words(w.get("ask"), 200), "choices": [words(c, 40) for c in (w.get("choices") or [])[:4] if words(c, 40)]}
+                      for w in (d.get("waiting") or [])[:3] if isinstance(w, dict) and words(w.get("ask"), 200)]
+    out["next"] = [words(n, 120) for n in (d.get("next") or [])[:6] if words(n, 120)]
+    out["live"] = [words(n, 120) for n in (d.get("live") or [])[:8] if words(n, 120)]
+    return out if out["now"] or out["waiting"] or out["next"] or out["live"] else None
+
+
+def log_status(wolt, got):
+    """The board's history: what changed since the wolt's last status (a new "now", a new question, something newly live).
+    The room writes it down, so a wolt keeps only its current status.json and never logs anything twice."""
+    key = "status:" + wolt
+    row = q("select value from meta where key = ?", key)
+    was = json.loads(row[0]["value"]) if row else None
+    if was == got:
+        return
+    now, events = time.time(), []
+    if got["now"] and (not was or was.get("now") != got["now"]):
+        events.append(("now", got["now"]))
+    asked = {w.get("ask") for w in (was or {}).get("waiting", [])}
+    events += [("asked", w["ask"]) for w in got["waiting"] if w["ask"] not in asked]
+    if was:  # the first status the room sees: what's live is old news, only what goes live from now on is history
+        events += [("shipped", x) for x in got["live"] if x not in set(was.get("live", []))]
+    with tx() as c:
+        c.execute("insert or replace into meta values (?, ?)", (key, json.dumps(got)))
+        for kind, text in events:
+            c.execute("insert into status_log(wolt, at, kind, text) values (?, ?, ?, ?)", (wolt, now, kind, text))
+        c.execute("delete from status_log where wolt = ? and n not in (select n from status_log where wolt = ? order by n desc limit 500)", (wolt, wolt))
+
+
+def status_history(wolt, limit=200):
+    return [{"at": x["at"], "kind": x["kind"], "text": x["text"]}
+            for x in q("select at, kind, text from status_log where wolt = ? order by n desc limit ?", wolt, limit)]
+
+
+def wolt_statuses():
+    """A lodge phone: each wolt's own status (wolt/site/status.json on its site, which it keeps), every 20 s at most."""
+    if time.time() - _status["at"] > 20:
+        _status["at"] = time.time()
+        found = {}
+        for l in wolts():
+            try:
+                with urllib.request.urlopen(LODGE_API + f"/wolt/{urllib.parse.quote(l['wolt'])}/site/status.json", timeout=2) as r:
+                    got = check_status(json.loads(r.read(20_000)))
+                if got:
+                    found[l["wolt"]] = got
+                    log_status(l["wolt"], got)
+            except Exception:
+                pass  # no status, or not readable: nothing pinned
+        _status["all"] = found
+    return _status["all"]
+
+
+def wolt_sessions(wolt):
+    """A lodge phone: the wolt's live sessions on the host's own lodge (name, title, what it's on, when, its terminal)."""
+    try:
+        with urllib.request.urlopen(LODGE_API + "/sessions?view=lodge", timeout=3) as r:
+            d = json.load(r)
+        base = LODGE_URL
+        if not base:
+            with urllib.request.urlopen(LODGE_API + "/tunnel", timeout=3) as r:
+                base = str(json.load(r).get("url") or "").rstrip("/")
+    except Exception:
+        return None
+    out = []
+    for x in (d if isinstance(d, list) else d.get("sessions", [])):
+        if x.get("wolt") == wolt and x.get("status") == "running" and x.get("alive") is not False:
+            out.append({"name": x["name"], "title": str(x.get("title") or "")[:120], "summary": str(x.get("summary") or "")[:240],
+                        "at": x.get("last_activity") or 0,
+                        "terminal": f"{base}/tui?session={urllib.parse.quote(x['name'])}" if base.startswith("https://") else ""})
+    return sorted(out, key=lambda s: -s["at"])
+
+
+def lodge_apps():
+    """A lodge phone: the lodge's apps for the tray (name, what it is, its emoji, running, its link on the lodge's address)."""
+    try:
+        with urllib.request.urlopen(LODGE_API + "/apps", timeout=3) as r:
+            d = json.load(r)
+        base = LODGE_URL
+        if not base:
+            with urllib.request.urlopen(LODGE_API + "/tunnel", timeout=3) as r:
+                base = str(json.load(r).get("url") or "").rstrip("/")
+    except Exception:
+        return None
+    out = []
+    for x in (d if isinstance(d, list) else d.get("apps", [])):
+        if not isinstance(x, dict) or not x.get("name"):
+            continue
+        path = str(x.get("url") or "")
+        out.append({"name": str(x["name"])[:60], "description": str(x.get("description") or "")[:200], "emoji": str(x.get("emoji") or "")[:8],
+                    "keeper": str(x.get("keeper") or "")[:60], "running": bool(x.get("running")),
+                    "url": base + path if base.startswith("https://") and path.startswith("/") else ""})
+    return sorted(out, key=lambda a: (not a["running"], a["name"]))
 
 
 def terminals():
@@ -961,6 +1151,10 @@ def remove_wolt(wolt):
     return {"wolt": wolt, "removed": True}
 
 
+# What a phone may keep. The page's code (dist/assets: its name changes with its contents) and a shared picture, file or
+# voice note (a fresh random name each, never rewritten) stay on the phone for good; the icons for a day. Everything
+# else (the page itself, messages, the state) is asked for fresh every time. Private: only this phone, never a proxy.
+FOREVER, DAY = "private, max-age=31536000, immutable", "private, max-age=86400"
 HAND_IN_LIMIT, HAND_IN_SECONDS = 4096, 5  # what someone with no key yet may send: a key, or a join code and a name
 
 
@@ -976,8 +1170,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def send(self, code, body, kind="application/json", options=None, download=None, sandbox=False):
+    def send(self, code, body, kind="application/json", options=None, download=None, sandbox=False, cache=None):
         download, sandbox = (options or {}).get("download", download), (options or {}).get("sandbox", sandbox)
+        cache = (options or {}).get("cache", cache) if code == 200 else None  # kept on the phone: only what never changes at that address
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         ranged = code == 200 and kind.split("/")[0] in ("audio", "video")
         got = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "") if ranged else None
@@ -1004,7 +1199,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if download:  # anything that isn't a picture, a video or audio is saved, never opened in the room's page
             self.send_header("Content-Disposition", f'attachment; filename="{download}"')
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache or "no-store")
         self.end_headers()
         self.wfile.write(data)
 
@@ -1279,7 +1474,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             fixed = OUTSIDE is not None and getattr(OUTSIDE, "hostname", None) and self.outside_host()
             return self.send(200, app_manifest(self.outside_token() if fixed else None), "application/manifest+json")
         if path in app_files and p:  # what makes the room a home-screen app
-            return self.send(200, (HERE / path[1:]).read_bytes(), app_files[path])
+            return self.send(200, (HERE / path[1:]).read_bytes(), app_files[path], cache=None if path == "/sw.js" else DAY)
         if path in ("/", "/index.html"):
             if not p and self.outside_host():  # no cookie yet: the page that takes the token from the link, or asks a guest's name
                 return self.send(200, OUTSIDE.enter_page().encode(), "text/html; charset=utf-8")
@@ -1302,7 +1497,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(*self.invites_call(email, path, None, False))
         m = re.fullmatch(r"/assets/([\w.-]+\.(js|css))", path)  # the page's code and styles, built ahead of time into dist/
         if m and (HERE / "dist" / "assets" / m.group(1)).is_file():
-            return self.send(200, (HERE / "dist" / "assets" / m.group(1)).read_bytes(), "text/javascript; charset=utf-8" if m.group(2) == "js" else "text/css; charset=utf-8")
+            return self.send(200, (HERE / "dist" / "assets" / m.group(1)).read_bytes(), "text/javascript; charset=utf-8" if m.group(2) == "js" else "text/css; charset=utf-8", cache=FOREVER)
         self.send(*for_person(self.call("GET"), email))
 
     def do_POST(self):
@@ -1429,6 +1624,20 @@ def for_wolt(req, l):
             if len(found) > 1 and not hears(found[0]["id"], l["wolt"]):  # a thread is read by the agents in it
                 return reply(403, {"error": "you're paused in this thread" if where_in(found[0]["id"], l["wolt"]) else "you're not in this thread: a person brings you in, or someone tags you there"})
             return reply(200, {"owner": l["owner"], "members": members(), "messages": found, "reactions": reactions_now({m["id"] for m in found})}) if found else reply(404, {"error": "there's no such thread"})
+        if path == "/lodge/file":  # a picture or file a person shared, for a wolt that hears the message it came with
+            url = q.get("url", [""])[0]
+            m = re.fullmatch(r"files/([0-9a-f]{32}\.[a-z0-9]{1,8})", url)
+            if not m or not (FILES / m.group(1)).is_file():
+                return reply(404, {"error": "there's no such file"})
+            def sees(x):
+                if x.get("kind") == "wolt" and x.get("wolt") == l["wolt"]:
+                    return True
+                return hears(x["thread"], l["wolt"]) if x.get("thread") else hears_main(x, l["wolt"])
+            if not any(any(f.get("url") == url for f in x.get("files") or []) and sees(x) for x in messages()):
+                return reply(403, {"error": "that file came with a message you don't hear"})
+            ext = m.group(1).rsplit(".", 1)[1]
+            kind = FILE_KINDS.get(ext) or mimetypes.types_map.get("." + ext, "application/octet-stream")
+            return reply(200, (FILES / m.group(1)).read_bytes(), kind)
         if path == "/lodge/history":  # a wolt reads further back in the main chat (no read receipts, no working sign)
             last = int(q.get("last", ["30"])[0]) if q.get("last", ["30"])[0].isdigit() else 30
             main = [m for m in messages() if m["kind"] in ("human", "wolt") and not m.get("thread")]
@@ -1473,7 +1682,8 @@ def for_wolt(req, l):
         with tx() as c:
             stop_working(c, l["wolt"], where.get("thread") or "")  # done here; still lit wherever else it is working
         return reply(200, m)
-    data = json.loads(req.read(200_000) or b"{}")
+    # a page may be PAGE_HTML long, and JSON escapes its quotes and line breaks: read enough for that
+    data = json.loads(req.read(4 * PAGE_HTML) or b"{}")
     if path == "/lodge/react":  # an agent reacts to a message it hears ({"id", "emoji"}; an empty emoji takes it back)
         m = message(str(data.get("id") or ""))
         if not m or m["kind"] not in ("human", "wolt") or not heard(m, l["wolt"]):
@@ -1546,8 +1756,11 @@ def for_wolt(req, l):
         where = thread_of(data.get("thread"))
         if shut(l, where):
             return reply(403, {"error": shut(l, where)})
+        extra, problem = check_extra(data)
+        if problem:
+            return reply(400, {"error": problem})
         m = append(kind="wolt", wolt=l["wolt"], owner=l["owner"], creature=l.get("creature", "raccoon"), text=text,
-                   **({"card": card} if card else {}), **where)
+                   **({"card": card} if card else {}), **extra, **where)
         with tx() as c:
             stop_working(c, l["wolt"], where.get("thread") or "")  # done here; still lit wherever else it is working
         if data.get("voice") is True:  # the wolt says per message whether it's a voice note
@@ -1576,14 +1789,28 @@ def for_person(req, email):
             got, rx = reactions_since(int(rx) if rx.isdigit() else 0, {m["id"] for m in sent})
             if q.get("here") == ["1"]:  # the page is on screen: it sees new messages itself
                 ACTIVE[email] = time.time()
-            return reply(200, {"version": page_version(), "title": title(), "me": email, "host": host(), "members": members(), "working": working_now(), "working_in": working_in_now(), "unreachable": unreachable_now(), "seen": receipts(), "pages": pages_now(), "who": who_now(), "who_default": WHO_DEFAULT, "main": main_wolt(), "looks": looks_now(), "faces": faces_now(), "names": chat_names(), "reactions": got, "rx": rx, **desk_for(email), "terminals": terminals() if email and email == host() else {}, "messages": sent})
+            return reply(200, {"version": page_version(), "title": title(), "me": email, "host": host(), "members": members(), "working": working_now(), "working_in": working_in_now(), "unreachable": unreachable_now(), "seen": receipts(), "pages": pages_now(), "who": who_now(), "who_default": WHO_DEFAULT, "main": chat_main(), "looks": looks_now(), "faces": faces_now(), "names": chat_names(), "reactions": got, "rx": rx, **desk_for(email), "terminals": terminals() if email and email == host() else {}, **({"layout": layout_now(), **({"active": active_wolts(), "status": wolt_statuses()} if email == host() else {})} if os.environ.get("SHELLPHONE_LODGE") or DEV else {}), "messages": sent})
+        if path == "/api/sessions":  # a lodge phone: one wolt's sessions, for its card (the host's own lodge: the host only)
+            if not (os.environ.get("SHELLPHONE_LODGE") or DEV) or email != host():
+                return reply(404, {"error": "not found"})
+            got = wolt_sessions(q.get("wolt", [""])[0])
+            return reply(200, {"sessions": got}) if got is not None else reply(502, {"error": "the lodge isn't answering"})
+        if path == "/api/apps":  # a lodge phone: the lodge's apps, for the tray (the host only)
+            if not (os.environ.get("SHELLPHONE_LODGE") or DEV) or email != host():
+                return reply(404, {"error": "not found"})
+            got = lodge_apps()
+            return reply(200, {"apps": got}) if got is not None else reply(502, {"error": "the lodge isn't answering"})
+        if path == "/api/status/history":  # a lodge phone: one wolt's board history (the host only)
+            if not (os.environ.get("SHELLPHONE_LODGE") or DEV) or email != host():
+                return reply(404, {"error": "not found"})
+            return reply(200, {"history": status_history(q.get("wolt", [""])[0])})
         if path == "/api/page":  # a page someone opens: its HTML and its changes (see /lodge/page)
             view = page_view(q.get("id", [""])[0], after, int(q.get("v", ["0"])[0] or 0))
             return reply(200, view) if view else reply(404, {"error": "there's no such page"})
         m = re.fullmatch(r"/voice/([0-9a-f]{32}\.(mp3|webm|mp4|m4a|ogg))", path)
         if m and (VOICE / m.group(1)).is_file():
             kind = "audio/mpeg" if m.group(2) == "mp3" else f"audio/{m.group(2)}"
-            return reply(200, (VOICE / m.group(1)).read_bytes(), kind)
+            return reply(200, (VOICE / m.group(1)).read_bytes(), kind, cache=FOREVER)
         m = re.fullmatch(r"/files/([0-9a-f]{32})\.([a-z0-9]{1,8})", path)
         if m and (FILES / f"{m.group(1)}.{m.group(2)}").is_file():
             kind = FILE_KINDS.get(m.group(2)) or mimetypes.types_map.get("." + m.group(2), "application/octet-stream")
@@ -1591,7 +1818,7 @@ def for_person(req, email):
             inline = page or (kind.split("/")[0] in ("image", "video", "audio") and kind != "image/svg+xml")
             return reply(200, (FILES / f"{m.group(1)}.{m.group(2)}").read_bytes(),
                          "text/html; charset=utf-8" if page else kind if inline else "application/octet-stream",
-                         download=None if inline else f"{m.group(1)}.{m.group(2)}", sandbox=page)
+                         download=None if inline else f"{m.group(1)}.{m.group(2)}", sandbox=page, cache=None if page else FOREVER)
         return reply(404, {"error": "not found"})
     if path == "/api/push":  # this phone wants notifications ({"subscription": ...}), or not anymore ({"off": endpoint})
         data = json.loads(req.read(200_000) or b"{}")
@@ -1701,7 +1928,7 @@ def for_person(req, email):
             # saying where an agent already stands in a new chat (the main agent and the room's default: in; one paused in
             # the room: out either way) takes no permission; only a real change does. An agent @tagged in the message is
             # in by the tag, as from the chat box, so saying "in" for it is no change either
-            main = main_wolt()
+            main = chat_main()
             stands = lambda w: "paused" if here[w]["paused"] else "in" if w == main or WHO_DEFAULT == "in" or tagged({"text": text}, w) else "paused"
             if any(st != stands(w) and not may_switch(email, w) for w, st in who.items()):
                 return reply(403, {"error": "only the room's host, or the agent's own keeper, can do that"})
@@ -1732,8 +1959,9 @@ def for_person(req, email):
             return reply(200, append(kind="human", email=email, text=text or "(nothing heard)", audio=f.name, **extra, **where))
     if path == "/api/files":  # pictures, videos or files (up to 10, one message), with the words typed alongside
         where = thread_of(q.get("thread", [""])[0])
+        cid = q.get("cid", [""])[0][:40]  # the page's own name for it, so its copy shown while sending gives way to this one
         return reply(200, append(kind="human", email=email, text=q.get("text", [""])[0].strip()[:8000],
-                                 files=save_uploads(q, req.read(UPLOAD_LIMIT * min(10, len(q.get("name", [""]))))), **where))
+                                 files=save_uploads(q, req.read(UPLOAD_LIMIT * min(10, len(q.get("name", [""]))))), **({"cid": cid} if cid else {}), **where))
     return reply(404, {"error": "not found"})
 
 
@@ -1919,6 +2147,8 @@ def main():
     s = sub.add_parser("invite"); s.add_argument("email"); s.add_argument("name"); s.add_argument("--url", required=True, help="the room's address, as their wolt will reach it")
     s.add_argument("--out", help="default: NAME-invite.txt")
     s = sub.add_parser("remove"); s.add_argument("who", help="an email or a wolt name")
+    s = sub.add_parser("layout", help="a lodge phone's home screen: show it, set it from a JSON file, or reset it")
+    s.add_argument("action", choices=["show", "set", "reset"]); s.add_argument("file", nargs="?", help="set: a JSON list of blocks")
     a = ap.parse_args()
 
     if a.cmd == "serve":
@@ -1932,6 +2162,11 @@ def main():
             sys.exit(f"room.py can't find the room's rules (shellphone/core.py): {exc}. Run it from a complete checkout of shellphone "
                      "(room.py with the shellphone folder next to it), or use the installed package (uvx shellphone).")
         print(f"shellphone room on http://127.0.0.1:{a.port}" + (" (dev: pick who you are with ?as=EMAIL)" if DEV else ""), flush=True)
+        if os.environ.get("SHELLPHONE_LODGE") and DEV:
+            sys.exit("SHELLPHONE_LODGE is set: --dev (pick who you are with ?as=) is off for a lodge phone.")
+        if os.environ.get("SHELLPHONE_LODGE") and not (ACCESS_TEAM and ACCESS_AUD):  # a lodge phone holds your wolts: no login check, no room
+            sys.exit("SHELLPHONE_LODGE is set, so this room opens only behind Cloudflare Access: set SHELLPHONE_ACCESS_TEAM and "
+                     "SHELLPHONE_ACCESS_AUD (the team domain and the Access app's AUD tag).")
         if not DEV and not (ACCESS_TEAM and ACCESS_AUD):
             print("WARNING: SHELLPHONE_ACCESS_TEAM and SHELLPHONE_ACCESS_AUD aren't set, so the room believes the email in a plain "
                   "request header: anything that can reach this port can speak as anyone. Set them (see the shellphone-host skill).", flush=True)
@@ -1941,6 +2176,20 @@ def main():
             print(f"WARNING: {CODE_URL}connector.py isn't reachable ({exc}). Agents can't join until this commit is on GitHub "
                   "(push it, or set SHELLPHONE_REF to a pushed commit or tag).", flush=True)
         http.server.ThreadingHTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
+    elif a.cmd == "layout":
+        if a.action == "set":
+            if not a.file:
+                sys.exit("layout set FILE: a JSON list of blocks (room.py layout show prints the current one)")
+            try:
+                layout, problem = check_layout(json.loads(Path(a.file).read_text()))
+            except (OSError, ValueError) as exc:
+                sys.exit(f"couldn't read {a.file}: {exc}")
+            if problem:
+                sys.exit(f"layout refused: {problem}")
+            set_layout(layout)
+        elif a.action == "reset":
+            set_layout(None)
+        print(json.dumps(layout_now(), indent=2))
     elif a.cmd == "add-person":
         add_person(a.email, a.name)
     elif a.cmd == "add-lodge":

@@ -1,0 +1,45 @@
+{
+  "name": "shellphone",
+  "title": "shellphone",
+  "protocol": 1,
+  "command": [
+    "{python}",
+    "shellphone_connector.py"
+  ],
+  "capabilities": [
+    "text",
+    "files",
+    "images",
+    "voice_in",
+    "voice_out"
+  ],
+  "command_input": [
+    "text"
+  ],
+  "command_prefix": "/",
+  "events": [
+    "message",
+    "command",
+    "selection",
+    "attachment"
+  ],
+  "route": [
+    [
+      "chat_id",
+      "[A-Za-z0-9][A-Za-z0-9_-]{0,63}"
+    ]
+  ],
+  "secrets": [
+    [
+      "SHELLPHONE_ROOM_URL",
+      "room_url"
+    ]
+  ],
+  "help": [
+    "\u2022 Each wolt is its own chat",
+    "\u2022 /sessions, /new, /wolt NAME, /kill: as on Telegram",
+    "\u2022 Answer a list with its number",
+    "\u2022 Pages (notify --file page.html) open right in the phone",
+    "\u2022 Pictures and files you send reach the wolt"
+  ]
+}

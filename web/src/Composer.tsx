@@ -3,7 +3,7 @@
 // Typing @ suggests the room's wolts; typing / at the start offers a few ready-made asks.
 import { woltFace } from "./Message";
 import { useEffect, useRef, useState } from "react";
-import { File as FileIcon, Mic, Paperclip, Pause, SendHorizontal, X } from "lucide-react";
+import { File as FileIcon, Mic, Paperclip, Pause, SendHorizontal, X, Zap } from "lucide-react";
 import { relayRoom } from "./relay";
 import type { Person, Wolt } from "./room";
 import { personAvatar, woltAvatar } from "./sprites";
@@ -15,8 +15,10 @@ const drafts = new Map<string, string>();
 const attached = new Map<string, { f: File; url?: string }[]>();  // and the files waiting with it
 const MOST = 10;  // files in one message (the room takes no more)
 
-export function Composer({ draft, wolts, people = [], working = {}, host, me, onText, onFiles, onMic, placeholder }: {
+export function Composer({ draft, wolts, people = [], working = {}, host, me, onText, onFiles, onMic, placeholder, lodge, onTray }: {
   draft: string; wolts: Wolt[]; people?: Person[]; working?: Record<string, unknown>; host?: string; me: string; onText: (t: string) => void; onFiles: (f: File[], text: string) => void; onMic: () => void; placeholder?: string;
+  lodge?: boolean;  // a lodge phone: / lists the lodge's own commands for this chat's wolt
+  onTray?: () => void;  // a lodge phone: the ⚡ tray, everything you can do with this chat's wolt
 }) {
   const [text, setTextNow] = useState(() => drafts.get(draft) || "");
   const setText = (t: string) => { setTextNow(t); if (t) drafts.set(draft, t); else drafts.delete(draft); };
@@ -49,7 +51,18 @@ export function Composer({ draft, wolts, people = [], working = {}, host, me, on
   const deaf = wolts.filter((w) => w.paused && new RegExp(`(?:^|\\s)@${w.wolt.replace(/[-]/g, "\\-")}(?![\\w-])`, "i").test(text)).map((w) => w.wolt);
   const all = awake.map((w) => "@" + w.wolt).join(" ");
   const mine = awake.filter((w) => w.owner === me).map((w) => "@" + w.wolt), others = awake.filter((w) => w.owner !== me).map((w) => "@" + w.wolt);
-  const slash = awake.length && text.startsWith("/") && !text.includes(" ") ? [
+  // a lodge phone's chat is one wolt: / offers the lodge commands. Tapping a whole one runs it at once; one that
+  // still needs words (/kill <session>) goes in the box to finish
+  const lodgeCmds: { tag: string; text: string; say?: string }[] = [
+    { tag: "new", text: "/new", say: "start a fresh session with this wolt" },
+    { tag: "sessions", text: "/sessions", say: "the running sessions: 💬 talks to one here" },
+    { tag: "kill", text: "/kill ", say: "stop a session" },
+    { tag: "apps", text: "/apps", say: "the lodge's apps and their links" },
+    { tag: "help", text: "/help", say: "every command" },
+  ];
+  const slash: { tag: string; text: string; say?: string }[] = lodge && text.startsWith("/") && !text.includes(" ")
+    ? lodgeCmds.filter((s) => s.tag.startsWith(text.slice(1).toLowerCase()))
+    : awake.length && text.startsWith("/") && !text.includes(" ") ? [
     { tag: "status", text: `${all} what are you each working on right now?` },
     { tag: "review", text: `${others[0] || all} please review ` },
     { tag: "summary", text: `${mine[0] || all} sum up what this room decided so far` },
@@ -69,6 +82,10 @@ export function Composer({ draft, wolts, people = [], working = {}, host, me, on
     if (files.length) { onFiles(files.map((x) => x.f), t); files.forEach((x) => x.url && URL.revokeObjectURL(x.url)); setFiles([]); }
     else if (t) onText(t); else return;
     setText(""); requestAnimationFrame(() => { grow(); box.current?.blur(); });  // sent: the keyboard goes down so you see the chat
+  };
+  const choose = (s: { text: string }) => {
+    if (!lodge || s.text.endsWith(" ")) { set(s.text); return; }
+    onText(s.text); setText(""); requestAnimationFrame(() => { grow(); box.current?.blur(); });
   };
   const round = "flex-none w-[46px] h-[46px] rounded-full bg-acc grid place-items-center border-0 cursor-pointer";
   const menu = "absolute left-2.5 right-2.5 bottom-full mb-1 bg-panel border border-line rounded-[10px] overflow-hidden shadow-[0_2px_10px_#18100a1f]";
@@ -94,7 +111,7 @@ export function Composer({ draft, wolts, people = [], working = {}, host, me, on
             : w.wolt in working ? <span className="flex-none text-[11px] font-mono text-acc border border-line rounded-lg px-1.5">working…</span> : null}
         </button>; })}
       </div>}
-      {slash.length > 0 && <div className={menu}>{slash.map((s) => <button key={s.tag} type="button" className={item} onClick={() => set(s.text)}><b className="text-acc">/{s.tag}</b> <span className="text-dim">{s.text}</span></button>)}</div>}
+      {slash.length > 0 && <div className={menu}>{slash.map((s) => <button key={s.tag} type="button" className={item} onClick={() => choose(s)}><b className="text-acc">/{s.tag}</b> <span className="text-dim">{s.say || s.text}</span></button>)}</div>}
       {deaf.length > 0 && <div className="flex items-center gap-2 mx-1 mb-2 px-3 py-2 rounded-[10px] border border-acc bg-[#fbe9df] text-sm"><Pause size={15} className="flex-none text-acc" />
         <span><b className="font-mono">{deaf.join(", ")}</b> {deaf.length > 1 ? "are" : "is"} paused and won't get this.</span></div>}
       {full && <div className="pl-11 pb-1 text-xs text-acc">{MOST} at most in one message</div>}
@@ -113,8 +130,13 @@ export function Composer({ draft, wolts, people = [], working = {}, host, me, on
         </div>))}</div>}
       {/* the buttons stay at the bottom of the box as it grows, where the thumb is */}
       <div className="flex items-end gap-2">
-        <button type="button" aria-label={soon ? "Close" : "Attach"} onClick={() => relayRoom ? comingSoon() : pick.current?.click()} className="flex-none w-9 h-[46px] grid place-items-center border-0 bg-transparent cursor-pointer">
-          {soon ? <X size={23} className="text-acc" /> : <Paperclip size={23} className="text-acc" />}
+        {/* a lodge phone: the tray is the button that asks to be tapped (a filled one, like Telegram's Menu); the paperclip sits beside it as a round chip */}
+        {onTray && <button type="button" aria-label="Tray" onClick={() => { box.current?.blur(); onTray(); }}
+          className="flex-none w-[42px] h-[42px] mb-0.5 rounded-full bg-acc grid place-items-center border-0 cursor-pointer shadow-[0_2px_6px_#c4531e55,inset_0_1px_0_#ffffff40] active:scale-90 transition-transform">
+          <Zap size={21} className="text-white" fill="currentColor" /></button>}
+        <button type="button" aria-label={soon ? "Close" : "Attach"} onClick={() => relayRoom ? comingSoon() : pick.current?.click()}
+          className={onTray ? "flex-none w-[42px] h-[42px] mb-0.5 rounded-full bg-paper border border-line grid place-items-center cursor-pointer active:scale-90 transition-transform" : "flex-none w-9 h-[46px] grid place-items-center border-0 bg-transparent cursor-pointer"}>
+          {soon ? <X size={onTray ? 20 : 23} className="text-acc" /> : <Paperclip size={onTray ? 20 : 23} className={onTray ? "text-ink" : "text-acc"} />}
         </button>
         <input ref={pick} type="file" multiple hidden onChange={(e) => { const f = [...(e.target.files || [])]; e.target.value = ""; if (f.length) attach(f); }} />
         {/* the words are drawn by the layer underneath, so an @name shows in the room's colour as you type, like in a sent message;

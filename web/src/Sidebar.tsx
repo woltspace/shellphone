@@ -1,13 +1,14 @@
 // The chats on a computer screen: one column on the left, like Slack or Messages. Your wolts on top (gnawing as they do
 // everywhere), then the chats sorted by what they need from you: the ones waiting on you, the ones a wolt is working in,
 // then the rest. The phone keeps its own home; this only shows at 900px and wider.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";  // home: a lodge phone's home (Home.tsx), in place of the room's lists
 import { Menu as MenuIcon, Monitor, Plus, Search } from "lucide-react";
 import { mix, woltColor, woltFace, type Ctx } from "./Message";
 import type { Msg, State } from "./room";
 import { personAvatar, verbs, woltAvatar } from "./sprites";
 import { worn } from "./hats";
 import { mood, type Who } from "./WoltStrip";
+import { PullHome } from "./Pull";
 import { handle } from "./mentions.js";
 import { Busy, ThreadHat, ago, rootFresh, threadColor, threadTitle } from "./Threads";
 
@@ -16,8 +17,8 @@ type Item = { id: string; r: Msg; list: Msg[]; last: Msg; n: number; why: string
 const preview = (m: Msg) => ((m.text && m.text.replace(/\*\*|`/g, "")) || (m.files?.length ? "📎 " + m.files.map((f) => f.name).join(", ") : m.audio ? "🎤 voice note" : "")).replace(/\s+/g, " ");
 const short = (s: string) => s.replace(/ ago$/, "").replace("just now", "now");
 
-export function Sidebar({ full, onInvite, state, ctx, roots, replies, seen, current, title, menu, desk, onMenu, onDesk, onOpen, onNew, onPick, onAgent }: {
-  full?: boolean; onInvite: () => void; state: State; ctx: Ctx; roots: Msg[]; replies: Map<string, Msg[]>; seen: Record<string, number>; current: string; title: string;
+export function Sidebar({ full, home, onRefresh, onInvite, state, ctx, roots, replies, seen, current, title, menu, desk, onMenu, onDesk, onOpen, onNew, onPick, onAgent }: {
+  full?: boolean; home?: ReactNode; onRefresh?: () => Promise<unknown>; onInvite: () => void; state: State; ctx: Ctx; roots: Msg[]; replies: Map<string, Msg[]>; seen: Record<string, number>; current: string; title: string;
   menu: boolean; desk?: boolean; onMenu: () => void; onDesk?: () => void; onOpen: (id: string) => void; onNew: () => void; onPick: (who: Who) => void; onAgent: () => void;
 }) {
   const [q, setQ] = useState("");
@@ -79,7 +80,7 @@ export function Sidebar({ full, onInvite, state, ctx, roots, replies, seen, curr
     </button>;
   };
   const list = [...needs, ...found.filter((i) => !i.why)];
-  return <aside aria-label="Chats" className={`${full ? "w-full min-w-0 flex-1" : "w-[300px] flex-none border-r border-line"} h-full relative flex flex-col bg-[#efe9de]`}>
+  return <aside aria-label="Chats" className={`${full ? "w-full min-w-0 flex-1" : "w-[300px] flex-none border-r border-line"} h-full relative flex flex-col ${full ? "bg-paper" : "bg-[#efe9de]"}`}>
       <button type="button" aria-label="New chat" title="New chat" onClick={onNew}
         className="absolute right-3 bottom-[calc(14px+env(safe-area-inset-bottom))] z-10 flex items-center gap-1 h-10 pl-3 pr-4 rounded-full border-0 bg-acc text-white font-semibold text-[14px] cursor-pointer shadow-[0_3px_10px_#18100a40] hover:brightness-110 active:scale-95 transition"><Plus size={18} strokeWidth={2.6} />Chat</button>
     <div className="flex-none flex items-center gap-2 pl-1.5 pr-2 pt-[calc(10px+env(safe-area-inset-top))] pb-2">
@@ -89,6 +90,7 @@ export function Sidebar({ full, onInvite, state, ctx, roots, replies, seen, curr
       {onDesk && <button type="button" aria-label={desk ? "Hide the terminals" : "Show the terminals"} title="desk: your wolts' terminals" onClick={onDesk}
         className={`w-9 h-9 grid place-items-center border-0 cursor-pointer rounded-lg ${desk ? "bg-acc text-white" : "bg-transparent text-acc hover:bg-[#ffffff80]"}`}><Monitor size={18} /></button>}
     </div>
+    {home ? <PullHome onRefresh={onRefresh}>{home}</PullHome> : <>{/* the sky above the faces stays tucked until you pull down for it */}
     <label className="flex-none mx-3 mb-2.5 flex items-center gap-2 px-2.5 py-1.5 rounded-[9px] bg-white border border-line text-dim focus-within:border-acc">
       <Search size={14} />
       <input ref={box} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); e.currentTarget.blur(); } if (e.key === "Enter" && found[0]) { onOpen(found[0].id); setQ(""); e.currentTarget.blur(); } }}
@@ -143,6 +145,6 @@ export function Sidebar({ full, onInvite, state, ctx, roots, replies, seen, curr
     <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-2 pb-[calc(64px+env(safe-area-inset-bottom))]">
       {list.map(row)}
       {!found.length && <p className="text-center text-dim font-mono text-xs mt-6 px-6">{q ? "No chat by that name" : "No chats yet. Start one with +."}</p>}
-    </div>
+    </div></>}
   </aside>;
 }

@@ -4,10 +4,27 @@
 // hands it back the changes the room confirmed, in order, each stamped by the room with who made it.
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ExternalLink, FileCode2, X } from "lucide-react";
-import { call, relayRoom } from "./relay";
-import { send, type Msg, type PageRef } from "./room";
-import { changeGate, look, sealed, type Got, type Open } from "./pages.js";
+import type { Msg, PageRef } from "./room";
+import { changeGate, linkOf, look, sealed, type Open } from "./pages.js";
 import type { Ctx } from "./Message";
+
+// A link tapped inside a page: you see where it goes, and only your tap on Open opens it (a real tap, so it's a new tab)
+export function LinkAsk({ url, close }: { url: string; close: () => void }) {
+  const u = new URL(url);
+  return <div className="fixed inset-0 z-[3000] flex items-end justify-center" onClick={close}>
+    <div className="absolute inset-0 bg-[#18100a40] animate-[fadein_.12s_ease-out]" />
+    <div role="dialog" aria-label="Open this link?" onClick={(e) => e.stopPropagation()}
+      className="relative w-full max-w-[480px] m-2 mb-[max(8px,env(safe-area-inset-bottom))] rounded-2xl bg-paper border border-line p-4 shadow-[0_12px_40px_#18100a40] animate-[rise_.18s_cubic-bezier(.2,.8,.2,1)]">
+      <div className="text-[13px] text-dim">The page wants to open</div>
+      <div className="mt-0.5 text-[17px] font-semibold break-all">{u.hostname}</div>
+      <div className="mt-0.5 font-mono text-[12px] text-dim break-all line-clamp-3">{u.href}</div>
+      <div className="flex gap-2 mt-3.5">
+        <button type="button" onClick={close} className="flex-1 h-11 rounded-xl border border-line bg-white text-[15px] font-semibold cursor-pointer">Cancel</button>
+        <a href={u.href} target="_blank" rel="noopener noreferrer" onClick={close} className="flex-1 h-11 rounded-xl bg-acc text-white text-[15px] font-semibold grid place-items-center no-underline">Open ↗</a>
+      </div>
+    </div>
+  </div>;
+}
 
 export function PageTile({ m, ctx }: { m: Msg; ctx: Ctx }) {
   const p = m.page!;
@@ -23,18 +40,12 @@ export function PageTile({ m, ctx }: { m: Msg; ctx: Ctx }) {
   </button>;
 }
 
-// the room's answer about a page: its contents, "missing" when the room has no such page, null when it couldn't be reached
-const get = async (url: string): Promise<Got> => {
-  const r = await (relayRoom ? call(url) : fetch(url, { cache: "no-store" })).catch(() => null);
-  if (r && r.status === 404) return "missing";
-  return r && r.ok ? ((await r.json().catch(() => null)) as Got) : null;
-};
-
 // mark: where the room says this page stands ({v, n} from /api/state); when it moves, the viewer asks for what's new
 export function PageViewer({ id, mark, ctx, close, tab }: { id: string; mark?: { v: number; n: number }; ctx: Ctx; close: () => void; tab?: boolean }) {  // tab: the page alone in a browser tab of its own
   const frame = useRef<HTMLIFrameElement>(null);
   const [page, setPage] = useState<{ title?: string; by?: string; v: number; html: string } | null>(null);
   const [trouble, setTrouble] = useState<"" | "missing" | "unreachable">("");
+  const [ask, setAsk] = useState("");  // a link the page asked to open
   const cur = useRef<Open>({ v: 0, changes: [] }), ready = useRef(false), busy = useRef(false), again = useRef(false), retry = useRef(0);
   const open = useRef(true);  // closed: a load still on its way is dropped, and nothing tries again
   const tell = (msg: object) => frame.current?.contentWindow?.postMessage({ shellphone: 1, ...msg }, "*");  // a sealed frame has no origin to name
@@ -43,7 +54,7 @@ export function PageViewer({ id, mark, ctx, close, tab }: { id: string; mark?: {
     if (!open.current) return;
     if (busy.current) { again.current = true; return; }
     busy.current = true; clearTimeout(retry.current);
-    const r = await look(cur.current, (after, v) => open.current ? get(`/api/page?id=${encodeURIComponent(id)}&after=${after}&v=${v}`) : Promise.resolve(null));
+    const r = await look(cur.current, (after, v) => open.current && ctx.pages ? ctx.pages.get(id, after, v) : Promise.resolve(null));
     if (!open.current) return;
     if (r.error) {
       setTrouble(r.error);
@@ -68,6 +79,8 @@ export function PageViewer({ id, mark, ctx, close, tab }: { id: string; mark?: {
     const hear = async (e: MessageEvent) => {
       const d = e.data;
       if (!frame.current || e.source !== frame.current.contentWindow || !d || d.shellphone !== 1) return;  // only this page's frame
+      const link = linkOf(d);
+      if (link) { setAsk(link); return; }
       if (d.type === "ready") {
         ready.current = true;
         const me = ctx.person(ctx.me);
@@ -75,7 +88,7 @@ export function PageViewer({ id, mark, ctx, close, tab }: { id: string; mark?: {
       } else if (d.type === "change" && d.op !== undefined) {
         const body = acceptChange(d.op);
         if (body === null) return;  // malformed, oversized, or too frequent
-        await send("/api/page", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+        await ctx.pages?.change(body);
         load();  // the room's copy comes back stamped, and only then does the page draw it
       }
     };
@@ -115,10 +128,11 @@ export function PageViewer({ id, mark, ctx, close, tab }: { id: string; mark?: {
     <div className="flex-none px-4 pb-[max(10px,env(safe-area-inset-bottom))] text-center font-mono text-[10.5px] text-dim">
       🔒 Sealed: it can only save this board. It can't read the chat, your phone or the internet.</div>
   </div>;
-  if (!wide) return sheet;
+  const asking = ask ? <LinkAsk url={ask} close={() => setAsk("")} /> : null;
+  if (!wide) return <>{sheet}{asking}</>;
   return <div className="fixed inset-0 z-[2900] grid place-items-center">
     <div onClick={close} className="absolute inset-0 bg-[#18100a59] backdrop-blur-[3px] animate-[fadein_.18s_ease-out]" />
-    {sheet}
+    {sheet}{asking}
   </div>;
 }
 
@@ -139,6 +153,7 @@ export function PageInline({ m, ctx }: { m: Msg; ctx: Ctx }) {
   const [html, setHtml] = useState("");
   const [failed, setFailed] = useState(false);  // never "drawing…" forever: say so, and the full-screen view can still try
   const [talky, setTalky] = useState(false);
+  const [ask, setAsk] = useState("");
   const frame = useRef<HTMLIFrameElement>(null);  // a page with a board it shares with the room plays full screen, where that works
   useEffect(() => {
     const el = box.current;
@@ -153,14 +168,18 @@ export function PageInline({ m, ctx }: { m: Msg; ctx: Ctx }) {
     if (!near || got.current === key) return;
     let live = true;
     setFailed(false);
-    look({ v: 0, changes: [] }, (after, v) => get(`/api/page?id=${encodeURIComponent(p.id)}&after=${after}&v=${v}`))
+    look({ v: 0, changes: [] }, (after, v) => ctx.pages ? ctx.pages.get(p.id, after, v) : Promise.resolve(null))
       .then((r) => { if (!live) return; if (r.page) { got.current = key; setHtml(sealed(r.page.html || "", true)); } else setFailed(true); })
       .catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
   }, [p.id, p.v, near]);
   useEffect(() => {
     if (still) return;
-    const hear = (e: MessageEvent) => { const d = e.data; if (frame.current && e.source === frame.current.contentWindow && d && d.shellphone === 1 && d.type === "board") setTalky(true); };
+    const hear = (e: MessageEvent) => {
+      const d = e.data; if (!frame.current || e.source !== frame.current.contentWindow || !d || d.shellphone !== 1) return;
+      if (d.type === "board") setTalky(true);
+      const link = linkOf(d); if (link) setAsk(link);
+    };
     addEventListener("message", hear);
     return () => removeEventListener("message", hear);
   }, [still]);
@@ -180,5 +199,6 @@ export function PageInline({ m, ctx }: { m: Msg; ctx: Ctx }) {
       <FileCode2 className="h-3 w-3 flex-none" aria-hidden="true" /><span className="min-w-0 truncate">{p.title}</span>
       <button type="button" data-tap onClick={open} className="ml-auto flex-none border-0 bg-transparent p-0 font-mono text-[11px] text-dim cursor-pointer underline-offset-2 hover:underline">open ⤢</button>
     </div>
+    {ask && <LinkAsk url={ask} close={() => setAsk("")} />}
   </div>;
 }

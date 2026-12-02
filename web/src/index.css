@@ -71,3 +71,4 @@ body { position: fixed; inset: 0; -webkit-tap-highlight-color: transparent; touc
 .tinted .text-acc { color: #fff; } .tinted b.text-acc { text-decoration: underline; text-underline-offset: 2px; } .tinted code { color: #2a231c; }
 
 @keyframes pop { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes whirl { 0% { transform: translateY(-60px) rotate(0) scale(.4); opacity: 0; } 18% { transform: translateY(0) rotate(240deg) scale(1.15); opacity: 1; } 100% { transform: translateY(0) rotate(1440deg) scale(1); } }

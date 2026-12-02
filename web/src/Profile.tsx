@@ -1,7 +1,7 @@
 // Someone's card, opened from the strip: who they are, what they're up to right now, and the chats they're in.
 // For a wolt: who keeps it and where it's gnawing. For a person: their wolts. Tap a chat to go there.
 import { useEffect, useRef, useState } from "react";
-import { Crown, Pause, Play, Shirt, X } from "lucide-react";
+import { Crown, Pause, Play, Plus, Shirt, SquareTerminal, X } from "lucide-react";
 import { crown, setWolt } from "./Agents";
 import { HatGrid, putFace, putLook } from "./HatShop";
 import { mix, woltColor, woltFace } from "./Message";
@@ -13,8 +13,9 @@ import { ago, threadTitle, ThreadHat } from "./Threads";
 
 type Person = (email: string) => { name: string; color: string };
 
-export function Profile({ who, state, person, msgs, onOpen, onPick, onClose }: {
+export function Profile({ who, state, person, msgs, onOpen, onPick, onClose, onSession }: {
   who: Who; state: State; person: Person; msgs: Msg[]; onOpen: (thread: string) => void; onPick: (who: Who) => void; onClose: () => void;
+  onSession?: (wolt: string, session: string) => void;  // a lodge phone: the wolt's sessions are listed, and one tap talks to one
 }) {
   const isWolt = who.startsWith("w:"), key = who.slice(2);
   const w = isWolt ? state.members.wolts.find((x) => x.wolt === key) : undefined;
@@ -123,6 +124,7 @@ export function Profile({ who, state, person, msgs, onOpen, onPick, onClose }: {
               <button type="button" onClick={() => setAsking(false)} className={`${chip} border-line bg-white text-dim`}>Keep</button></>
             : <button type="button" onClick={() => setAsking(true)} aria-label={`Remove ${w!.wolt}`} className={`${chip} border-line bg-white text-dim`}><X size={15} />Remove</button>)}
         </div>}
+        {w && onSession && <Sessions wolt={w.wolt} pick={(s) => onSession(w.wolt, s)} />}
         {w?.paused && <p className="mt-2 text-[12.5px] text-dim">Paused: it hears nothing in this room, a tag included, and can't post.</p>}
         {hats && <div className="-mx-4 mt-2"><HatGrid hat={hatNow} put={(h) => (w ? putLook(w.wolt, state.looks?.[w.wolt], h) : putFace(h))} /></div>}
         {note && <p className="mt-1 text-xs text-acc">{note}</p>}
@@ -162,6 +164,63 @@ export function Profile({ who, state, person, msgs, onOpen, onPick, onClose }: {
           </span>
           <span className="flex-none font-mono text-[10.5px] text-dim">{ago(x.at)}</span>
         </button>)}
+      </div>
+    </div>
+  </div>;
+}
+
+// a lodge phone: the wolt's live sessions on your lodge, newest first. Tap one to talk to it; ▸_ opens its terminal.
+type Session = { name: string; title: string; summary: string; at: number; terminal: string };
+function Sessions({ wolt, pick, current }: { wolt: string; pick: (name: string) => void; current?: string }) {
+  const [list, setList] = useState<Session[] | null>(null), [err, setErr] = useState(false);
+  useEffect(() => {
+    let on = true;
+    fetch(`/api/sessions?wolt=${encodeURIComponent(wolt)}`).then((r) => r.ok ? r.json() : Promise.reject()).then((d) => { if (on) setList(d.sessions || []); }).catch(() => { if (on) setErr(true); });
+    return () => { on = false; };
+  }, [wolt]);
+  const short = (n: string) => n.replace(`${wolt}-`, "").replace(/-[0-9a-f]{6}$/, "");  // softie-fuzzy-dam-f56420: fuzzy-dam
+  const since = (t: number) => { const s = Date.now() / 1000 - t; return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`; };
+  return <div className="mt-3">
+    <div className="mb-1 font-mono font-semibold text-[10.5px] tracking-[.08em] uppercase text-dim">Sessions{list ? ` · ${list.length}` : ""}</div>
+    {err ? <p className="text-[13px] text-dim">The lodge isn't answering.</p>
+      : !list ? <p className="text-[13px] text-dim">…</p>
+      : !list.length ? <p className="text-[13px] text-dim">No live session. Say something in its chat to start one.</p>
+      : list.map((s) => <div key={s.name} className="flex items-center gap-2 py-2 border-t border-line">
+        <button type="button" onClick={() => pick(s.name)} className="flex-1 min-w-0 p-0 border-0 bg-transparent text-left cursor-pointer active:opacity-60">
+          <span className="flex items-baseline gap-2"><b className="truncate font-mono text-[14.5px] text-acc">{short(s.name)}</b>{s.name === current && <span className="flex-none text-[10.5px] font-mono font-semibold text-white bg-acc rounded px-1">NOW</span>}<small className="ml-auto flex-none text-dim text-[12px]">{since(s.at)}</small></span>
+          <span className="block truncate text-[12.5px] text-dim">{s.title || s.summary || ""}</span>
+        </button>
+        {s.terminal && <a href={s.terminal} target="_blank" rel="noopener noreferrer" aria-label={`${s.name}: terminal`}
+          className="flex-none w-9 h-9 grid place-items-center rounded-lg border border-line bg-white text-acc no-underline"><SquareTerminal size={17} /></a>}
+      </div>)}
+  </div>;
+}
+
+// a lodge phone: tap the session line under a chat's title. Who this chat talks to now, its terminal, a fresh
+// session, and the wolt's other live sessions (tap one to talk to it instead)
+export function SessionSheet({ wolt, current, terminal, onPick, onNew, onClose }: {
+  wolt: string; current: string; terminal?: string; onPick: (name: string) => void; onNew: () => void; onClose: () => void;
+}) {
+  return <div className="absolute inset-0 z-[1650]">
+    <div onClick={onClose} className="absolute inset-0 bg-[#18100a55] animate-[fadein_.15s_ease-out]" />
+    <div role="dialog" aria-label="Sessions" className="absolute inset-x-0 bottom-0 max-h-[85%] max-w-[640px] mx-auto flex flex-col bg-paper rounded-t-[18px] shadow-[0_-6px_24px_#18100a33] animate-[rise_.22s_cubic-bezier(.2,.8,.2,1)]">
+      <div className="flex-none px-4 pt-2">
+        <div className="w-10 h-[5px] rounded-full bg-line mx-auto mb-1" />
+        <div className="flex items-center">
+          <b className="flex-1 font-mono text-[13px] text-dim tracking-wide">{wolt.toUpperCase()} · SESSIONS</b>
+          <button type="button" aria-label="Close" onClick={onClose} className="w-9 h-9 grid place-items-center border-0 bg-transparent text-dim cursor-pointer"><X size={18} /></button>
+        </div>
+      </div>
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-[calc(16px+env(safe-area-inset-bottom))]">
+        <div className="rounded-xl border border-line bg-white px-3 py-2.5">
+          <div className="text-[12px] text-dim">This chat talks to</div>
+          <div className="flex items-center gap-2">
+            <b className="flex-1 min-w-0 truncate font-mono text-[14.5px] text-acc" title={current}>{current ? current.replace(`${wolt}-`, "").replace(/-[0-9a-f]{6}$/, "") : "the lodge's pick"}</b>
+            {terminal && <a href={terminal} target="_blank" rel="noopener noreferrer" className="flex-none inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-line bg-paper text-acc text-[13px] font-semibold no-underline"><SquareTerminal size={16} />Terminal</a>}
+          </div>
+        </div>
+        <button type="button" onClick={onNew} className="mt-2 w-full h-11 inline-flex items-center justify-center gap-2 rounded-xl border-0 bg-acc text-white font-semibold text-[14.5px] cursor-pointer active:opacity-80"><Plus size={18} />New session</button>
+        <Sessions wolt={wolt} pick={onPick} current={current} />
       </div>
     </div>
   </div>;

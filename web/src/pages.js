@@ -28,6 +28,18 @@ window.shellphone = (() => {
 })();
 </script>`;
 
+// A tapped web link can't leave the frame (it's sealed): it asks the app instead, and the app shows you the address and
+// opens it only when you tap Open. Only https links, only on a tap; the page itself still reaches nothing.
+const LINKS = `<script>addEventListener("click",(e)=>{const a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a)return;`
+  + `let u;try{u=new URL(a.getAttribute("href"),"https://x.invalid/")}catch(_){return}if(u.protocol!=="https:"||u.hostname==="x.invalid")return;`
+  + `e.preventDefault();parent.postMessage({shellphone:1,type:"link",url:u.href},"*")},true);</script>`;
+
+// the address a page asks to open, or "" when it isn't one: https only, of a sane length
+export function linkOf(d) {
+  if (!d || d.type !== "link" || typeof d.url !== "string" || d.url.length > 2000) return "";
+  try { const u = new URL(d.url); return u.protocol === "https:" ? u.href : ""; } catch { return ""; }
+}
+
 // In a chat bubble the frame can't run the board handshake yet: the first time the page reaches for window.shellphone
 // (however it gets there: a name of its own for it, pulling out change, or shellphone["change"]), it says so once and the
 // chat shows it as a tile that opens full screen, where its board works.
@@ -37,7 +49,7 @@ const TOLD = `<script>(()=>{const api=window.shellphone;let told=false;Object.de
 export function sealed(html, inline = false) {
   const body = String(html || "").replace(/^﻿?\s*<!doctype[^>]*>/i, "");  // ours goes first, or the page is drawn in quirks mode
   return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}">`
-    + `${LOCK}<meta name="viewport" content="width=device-width,initial-scale=1">${HELPER}${inline ? TOLD : ""}${body}`;
+    + `${LOCK}<meta name="viewport" content="width=device-width,initial-scale=1">${HELPER}${LINKS}${inline ? TOLD : ""}${body}`;
 }
 
 export function after(have, got) {
