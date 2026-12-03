@@ -1,24 +1,107 @@
 // A lodge phone on a wide screen: the lodge's dark rail down the left, and a home to land on when no chat is open.
 // The same panes as on a phone (chats, a chat, a board or page), only more of them side by side.
-import { Home as HomeIcon, Hammer, Menu as MenuIcon, MessageCircle, Plus } from "lucide-react";
-import { woltFace } from "./Message";
+import { Home as HomeIcon, Hammer, Menu as MenuIcon, MessageCircle, PawPrint, Search, SquarePen, X } from "lucide-react";
+import { woltColor, woltFace, type Ctx } from "./Message";
+import { mood } from "./WoltStrip";
+import type { ReactNode } from "react";
 import type { State } from "./room";
 import { preview, type Chat } from "./Home";
 import { LodgeScene } from "./LodgeScene";
 import { QUOTES } from "./lodgeArt";
 import { useEffect, useState } from "react";
 
-export function Rail({ home, waiting, onHome, onMessages, onNew, onApps, onMenu }: { home: boolean; waiting: number; onHome: () => void; onMessages: () => void; onNew: () => void; onApps: () => void; onMenu: () => void }) {
-  const b = "relative w-11 h-11 grid place-items-center rounded-[10px] border-0 cursor-pointer text-[#e9dfcf] hover:bg-[#3a2a1d] transition-colors";
+export type Spot = "home" | "messages" | "wolts";
+
+export function Rail({ at, waiting, onHome, onMessages, onWolts, onApps, onMenu }: { at: Spot; waiting: number; onHome: () => void; onMessages: () => void; onWolts: () => void; onApps: () => void; onMenu: () => void }) {
+  const b = (on: boolean) => `relative w-11 h-11 grid place-items-center rounded-[10px] border-0 cursor-pointer text-[#e9dfcf] hover:bg-[#3a2a1d] transition-colors ${on ? "bg-[#2a1d13]" : "bg-transparent"}`;
+  const here = (on: boolean) => on ? "page" as const : undefined;
   return <nav aria-label="Lodge" className="flex-none w-[60px] h-full flex flex-col items-center gap-1.5 py-3 bg-[#18100a]">
     <img src="/room-icon.png" alt="" className="w-9 h-9 rounded-full mb-2" />
-    <button type="button" aria-label="Home" title="Home" aria-current={home ? "page" : undefined} onClick={onHome} className={`${b} ${home ? "bg-[#2a1d13]" : "bg-transparent"}`}><HomeIcon size={20} /></button>
-    <button type="button" aria-label={waiting ? `Messages: ${waiting} waiting on you` : "Messages"} title="Messages" aria-current={home ? undefined : "page"} onClick={onMessages} className={`${b} ${home ? "bg-transparent" : "bg-[#2a1d13]"}`}>
+    <button type="button" aria-label="Home" title="Home" aria-current={here(at === "home")} onClick={onHome} className={b(at === "home")}><HomeIcon size={20} /></button>
+    <button type="button" aria-label={waiting ? `Messages: ${waiting} waiting on you` : "Messages"} title="Messages" aria-current={here(at === "messages")} onClick={onMessages} className={b(at === "messages")}>
       <MessageCircle size={20} />{waiting > 0 && <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full bg-acc text-white font-mono font-semibold text-[10px] leading-4 text-center">{waiting}</span>}</button>
-    <button type="button" aria-label="New chat" title="New chat" onClick={onNew} className={`${b} bg-transparent`}><Plus size={20} /></button>
-    <button type="button" aria-label="Apps" title="Apps" onClick={onApps} className={`${b} bg-transparent`}><Hammer size={19} /></button>
-    <button type="button" aria-label="Menu" title="Menu" onClick={onMenu} className={`${b} bg-transparent mt-auto`}><MenuIcon size={20} /></button>
+    <button type="button" aria-label="Wolts" title="Your wolts" aria-current={here(at === "wolts")} onClick={onWolts} className={b(at === "wolts")}><PawPrint size={20} /></button>
+    <button type="button" aria-label="Apps" title="Apps" onClick={onApps} className={b(false)}><Hammer size={19} /></button>
+    <button type="button" aria-label="Menu" title="Menu and settings" onClick={onMenu} className={`${b(false)} mt-auto`}><MenuIcon size={20} /></button>
   </nav>;
+}
+
+const ago = (t: number) => { const d = Date.now() / 1000 - t;
+  return d < 60 ? "now" : d < 3600 ? `${Math.floor(d / 60)}m` : d < 86400 ? `${Math.floor(d / 3600)}h` : new Date(t * 1000).toLocaleDateString(undefined, { weekday: "short" }); };
+const waits = (c: Chat) => c.fresh && c.last.kind === "wolt";
+
+// The order of the chats on a wide screen, and so of Alt+1…9: what waits on you first, then the rest, each newest first.
+export const deskOrder = (chats: Chat[]) => [...chats.filter(waits), ...chats.filter((c) => !waits(c))];
+
+// Messages on a wide screen: search and New chat on top, then one list of chats. Hold Alt to see each chat's number.
+export function DeskList({ state, ctx, chats, current, onOpen, onNew, onWolt }: { state: State; ctx: Ctx; chats: Chat[]; current: string; onOpen: (id: string) => void; onNew: () => void; onWolt: (wolt: string) => void }) {
+  const [q, setQ] = useState(""), [alt, setAlt] = useState(false);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => setAlt(e.altKey), off = () => setAlt(false);
+    window.addEventListener("keydown", key); window.addEventListener("keyup", key); window.addEventListener("blur", off);
+    return () => { window.removeEventListener("keydown", key); window.removeEventListener("keyup", key); window.removeEventListener("blur", off); };
+  }, []);
+  const list = deskOrder(chats), find = q.trim().toLowerCase();
+  const name = (c: Chat) => c.group ? c.group.join(", ") : c.wolt;
+  const shown = find ? list.filter((c) => name(c).toLowerCase().includes(find) || preview(c.last).toLowerCase().includes(find)) : list;
+  const strangers = find ? state.members.wolts.filter((w) => !w.paused && w.wolt.toLowerCase().includes(find) && !chats.some((c) => c.wolt === w.wolt)) : [];
+  return <aside aria-label="Messages" className="flex-none w-[320px] h-full flex flex-col border-r border-line bg-paper">
+    <div className="flex-none flex items-center gap-2 px-3 py-2.5 border-b border-line">
+      <label className="flex-1 min-w-0 flex items-center gap-2 h-9 px-2.5 rounded-[10px] bg-panel border border-line focus-within:border-acc">
+        <Search size={15} className="text-dim flex-none" />
+        <input data-chat-search value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search"
+          onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); e.currentTarget.blur(); } if (e.key === "Enter" && shown[0]) { onOpen(shown[0].id); setQ(""); e.currentTarget.blur(); } }}
+          className="flex-1 min-w-0 border-0 outline-0 bg-transparent text-[14px]" />
+        {q ? <button type="button" aria-label="Clear" onClick={() => setQ("")} className="border-0 bg-transparent p-0 text-dim cursor-pointer"><X size={15} /></button>
+          : <kbd className="flex-none font-mono text-[10px] text-dim border border-line rounded px-1">⌘K</kbd>}
+      </label>
+      <button type="button" aria-label="New chat" title="New chat" onClick={onNew} className="flex-none w-9 h-9 grid place-items-center rounded-[10px] border border-line bg-panel text-ink cursor-pointer hover:border-acc hover:text-acc transition-colors"><SquarePen size={17} /></button>
+    </div>
+    <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain py-1">
+      {shown.map((c) => { const n = list.indexOf(c) + 1, busy = !c.group && !!state.working?.[c.wolt], wait = waits(c);
+        return <button key={c.id} type="button" onClick={() => onOpen(c.id)} aria-current={c.id === current ? "true" : undefined}
+          className={`w-[calc(100%-12px)] mx-1.5 flex items-center gap-2.5 px-2 py-1.5 rounded-[10px] border-0 text-left cursor-pointer transition-colors ${c.id === current ? "bg-[#f0d5c8]" : "bg-transparent hover:bg-[#18100a0d]"}`}>
+          <span className="relative flex-none w-8 h-8">
+            {c.group ? c.group.slice(0, 2).map((w, i) => <img key={w} src={woltFace(w)} alt="" className={`pixel absolute w-[22px] h-[22px] rounded-full bg-paper ring-2 ring-paper ${i ? "right-0 bottom-0" : "left-0 top-0"}`} />)
+              : <img src={woltFace(c.wolt)} alt="" className="pixel w-8 h-8" />}
+            {(busy || wait) && <i title={wait ? "waiting on you" : "working"} className={`absolute -right-0.5 -bottom-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-paper ${wait ? "bg-[#d99a1e]" : "bg-[#2f9e5b]"}`} />}
+          </span>
+          <span className="flex-1 min-w-0">
+            <span className="flex items-baseline gap-2">
+              <b className={`min-w-0 truncate font-mono text-[13px] ${c.fresh ? "" : "font-semibold"}`} style={c.group ? undefined : { color: woltColor(c.wolt, ctx.wolts) }}>{name(c)}</b>
+              <small className="ml-auto flex-none font-mono text-[10.5px] text-dim">{alt && n <= 9 ? <kbd className="px-1 rounded border border-acc text-acc">{n}</kbd> : ago(c.last.at)}</small></span>
+            <span className={`block truncate text-[12.5px] leading-snug ${c.fresh ? "text-ink font-medium" : "text-dim"}`}>
+              {c.last.kind === "human" ? "You: " : c.group && c.last.kind === "wolt" ? c.last.wolt + ": " : ""}{preview(c.last).slice(0, 160)}</span>
+          </span>
+        </button>; })}
+      {strangers.map((w) => <button key={w.wolt} type="button" onClick={() => { setQ(""); onWolt(w.wolt); }}
+        className="w-[calc(100%-12px)] mx-1.5 flex items-center gap-2.5 px-2 py-1.5 rounded-[10px] border-0 bg-transparent hover:bg-[#18100a0d] text-left cursor-pointer">
+        <img src={woltFace(w.wolt, w.creature)} alt="" className="pixel flex-none w-8 h-8" />
+        <span className="flex-1 min-w-0"><b className="block truncate font-mono text-[13px]" style={{ color: woltColor(w.wolt, ctx.wolts) }}>{w.wolt}</b><span className="block text-[12.5px] text-dim">Start a chat</span></span></button>)}
+      {!shown.length && !strangers.length && <p className="text-center text-dim font-mono text-xs mt-6 px-6">{find ? `Nothing for “${q.trim()}”` : "No chats yet. Start one with the pencil."}</p>}
+    </div>
+  </aside>;
+}
+
+// Your wolts, all of them, in their pixel scene: who is working, who is idle, who waits on you. A tap opens that wolt's chat.
+export function WoltsPage({ state, ctx, chats, strip, onWolt }: { state: State; ctx: Ctx; chats: Chat[]; strip: ReactNode; onWolt: (wolt: string) => void }) {
+  const wolts = [...state.members.wolts].sort((a, b) => Number(mood(b, state).busy) - Number(mood(a, state).busy) || Number(mood(b, state).awake) - Number(mood(a, state).awake) || a.wolt.localeCompare(b.wolt));
+  return <div className="flex-1 min-w-0 h-full overflow-y-auto bg-[#ede8de]">
+    <div className="[&_*]:max-w-none">{strip}</div>
+    <div className="max-w-[1100px] mx-auto px-8 py-6">
+      <h1 className="lodge-title m-0 text-[32px] leading-tight text-ink">your wolts</h1>
+      <p className="m-0 mt-1 mb-5 text-[14px] text-[#5c4d3c]">{wolts.length} in the lodge · {wolts.filter((w) => mood(w, state).busy).length} working now</p>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
+        {wolts.map((w) => { const m = mood(w, state), wait = chats.some((c) => c.wolt === w.wolt && waits(c)), color = woltColor(w.wolt, ctx.wolts);
+          return <button key={w.wolt} type="button" onClick={() => onWolt(w.wolt)}
+            className={`block w-full min-w-0 text-center rounded-[14px] border border-line bg-panel px-3 pt-4 pb-3 cursor-pointer shadow-[0_1px_2px_#3025180d,0_4px_14px_#3025180a] hover:border-acc hover:-translate-y-0.5 transition ${m.awake ? "" : "opacity-70"}`}>
+            <img src={woltFace(w.wolt, w.creature)} alt="" className={`pixel w-16 h-16 mx-auto ${m.busy ? "gnaw-img" : m.awake ? "idle-bob" : ""}`} />
+            <b className="block mt-2 truncate font-mono text-[13px]" style={{ color }}>{w.wolt}</b>
+            <span className={`block font-mono text-[11px] ${wait ? "text-[#b9800f]" : m.busy ? "text-[#2f9e5b]" : "text-dim"}`}>{wait ? "waiting on you" : m.word}</span>
+          </button>; })}
+      </div>
+    </div>
+  </div>;
 }
 
 // the lodge's own greetings, by the hour
