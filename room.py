@@ -807,12 +807,57 @@ def data_uri(name):
     return "data:image/png;base64," + base64.b64encode((HERE / name).read_bytes()).decode()
 
 
-def page_html():
+def page_html(trusts=""):
     """The page with its icon inside it. Phones fetch home-screen icons without your login, and behind Cloudflare
     that fetch gets the login page instead, so the icon travels in the page itself. So does the loading screen's picture:
-    it shows the moment the page does, with no second trip to the room first."""
-    return (HERE / "dist" / "index.html").read_text().replace('href="/icon-180.png?v=conch"', f'href="{data_uri("icon-180.png")}"') \
-        .replace('src="/icon-512.png"', f'src="{data_uri("icon-512.png")}"').encode()
+    it shows the moment the page does, with no second trip to the room first.
+
+    trusts: on a lodge phone, for its host alone, the lodge's own address (lodge_origin). The page is built able to
+    frame nothing (frame-src 'none'); for that one reader it may frame that one address, where their own wolts' sites
+    are, and itself, where the wrapper that keeps sealed pages locked is (SEALED_WRAPPER). Any other room and any
+    other reader get the page as built."""
+    page = (HERE / "dist" / "index.html").read_text().replace('href="/icon-180.png?v=conch"', f'href="{data_uri("icon-180.png")}"') \
+        .replace('src="/icon-512.png"', f'src="{data_uri("icon-512.png")}"')
+    if trusts:
+        locked = "content=\"frame-src 'none'\""
+        if page.count(locked) != 1:  # not the page this was written for: it stays locked, and the phone goes without
+            return page.encode()
+        page = page.replace(locked, f"content=\"frame-src 'self' {trusts}\"")
+    return page.encode()
+
+
+# Sealed pages on a lodge phone that trusts its lodge's address live one frame further in: the page frames this
+# document, and this document frames the sealed page. A frame can be sent only where the document around it may
+# frame, and this one may frame nothing (frame-src 'none'), so a sealed page still can't go anywhere, whatever the
+# page outside is allowed to show. It holds nothing and reads nothing: it draws the HTML the page hands it in a
+# sandboxed frame with no origin of its own, and passes that frame's messages out and the page's in, unchanged.
+SEALED_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+SEALED_WRAPPER = """<!doctype html><meta charset="utf-8"><title>sealed</title>
+<style>html,body{margin:0;height:100%;background:#fff}iframe{position:absolute;inset:0;width:100%;height:100%;border:0}</style>
+<body><script>
+(function () {
+  var inner = null;
+  function show(html) {
+    if (inner) inner.remove();
+    inner = document.createElement("iframe");
+    inner.setAttribute("sandbox", "allow-scripts");
+    inner.setAttribute("referrerpolicy", "no-referrer");
+    inner.setAttribute("allow", "");
+    inner.srcdoc = html;
+    document.body.appendChild(inner);
+  }
+  addEventListener("message", function (e) {
+    var d = e.data;
+    if (e.source === parent && e.origin === location.origin) {  // the page outside: the HTML to draw, or a word for the sealed page
+      if (d && d.seal === 1 && typeof d.html === "string") show(d.html);
+      else if (inner && inner.contentWindow && d && d.shellphone === 1) inner.contentWindow.postMessage(d, "*");
+      return;
+    }
+    if (inner && e.source === inner.contentWindow && d && d.shellphone === 1) parent.postMessage(d, location.origin);  // the sealed page's own words, passed out as they are
+  });
+  if (parent !== window) parent.postMessage({ seal: "ready" }, location.origin);
+})();
+</script></body>"""
 
 
 def app_manifest(key=None):
@@ -1460,6 +1505,28 @@ def wolt_sessions(wolt):
     return sorted(out, key=lambda s: -s["at"])
 
 
+def lodge_origin():
+    """The one address a lodge phone's page may frame: the lodge's own, as its owner wrote it down (SHELLPHONE_LODGE_URL,
+    in the phone's own settings), or "". Never asked of anything while running: what goes into the page's policy is
+    what the owner put there. A plain https origin with a real host name and port, and not this phone's own address
+    (framed pages of the same origin as the page could reach into it)."""
+    try:
+        u = urllib.parse.urlsplit(LODGE_URL)
+        port = u.port
+    except ValueError:
+        return ""
+    host = u.hostname or ""
+    plain = u.scheme == "https" and not (u.path or u.query or u.fragment or u.username or u.password)
+    named = (re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+", host) and len(host) <= 253
+             and re.search(r"[a-z]", host.rsplit(".", 1)[-1]))  # a name, not a number: its last part has a letter in it
+    if not (plain and named and (port is None or 1 <= port <= 65535)) or LODGE_URL != f"https://{host}" + (f":{port}" if port else ""):
+        return ""
+    mine = urllib.parse.urlsplit(os.environ.get("SHELLPHONE_URL") or "")
+    if (mine.hostname or "").lower() == host and (mine.port or 443) == (port or 443):
+        return ""
+    return LODGE_URL
+
+
 def lodge_apps():
     """A lodge phone: the lodge's apps for the tray (name, what it is, its emoji, running, its link on the lodge's address)."""
     try:
@@ -1538,7 +1605,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def send(self, code, body, kind="application/json", options=None, download=None, sandbox=False, cache=None):
+    def send(self, code, body, kind="application/json", options=None, download=None, sandbox=False, cache=None, policy=None):
         download, sandbox = (options or {}).get("download", download), (options or {}).get("sandbox", sandbox)
         cache = (options or {}).get("cache", cache) if code == 200 else None  # kept on the phone: only what never changes at that address
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
@@ -1562,6 +1629,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.send_header("Content-Type", kind)
         self.send_header("X-Content-Type-Options", "nosniff")
+        if policy:  # a document of the room's own that says exactly what it may do
+            self.send_header("Content-Security-Policy", policy)
         if sandbox:  # a shared web page runs walled off: its own blank origin, so it can't reach the room, your login or your messages
             self.send_header("Content-Security-Policy", "sandbox allow-scripts allow-popups allow-forms allow-modals allow-downloads")
         if download:  # anything that isn't a picture, a video or audio is saved, never opened in the room's page
@@ -1843,13 +1912,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(200, app_manifest(self.outside_token() if fixed else None), "application/manifest+json")
         if path in app_files and p:  # what makes the room a home-screen app
             return self.send(200, (HERE / path[1:]).read_bytes(), app_files[path], cache=None if path == "/sw.js" else DAY)
+        if path == "/sealed.html":  # the wrapper that keeps sealed pages locked, where the page outside may frame the lodge: that phone's host only
+            if not (p and lodge_phone() and email == host() and lodge_origin()):
+                return self.send(404, b"not found", "text/plain; charset=utf-8")
+            return self.send(200, SEALED_WRAPPER.encode(), "text/html; charset=utf-8", policy=SEALED_POLICY)
         if path in ("/", "/index.html"):
             if not p and self.outside_host():  # no cookie yet: the page that takes the token from the link, or asks a guest's name
                 return self.send(200, OUTSIDE.enter_page().encode(), "text/html; charset=utf-8")
             if not p:
                 who = f" You're signed in as {self.seen}." if self.seen else ""
                 return self.send(403, f"You're not on this room's list.{who}".encode(), "text/plain; charset=utf-8")
-            return self.send(200, page_html(), "text/html; charset=utf-8")
+            return self.send(200, page_html(lodge_origin() if lodge_phone() and email == host() else ""), "text/html; charset=utf-8")
         if path == "/join":  # a logged-in person gets one message to paste to their own wolt, wherever they talk to it
             if not p:
                 return self.send(403, b"You're not on this room's list.", "text/plain; charset=utf-8")
@@ -2175,7 +2248,7 @@ def for_person(req, email):
             got, rx = reactions_since(int(rx) if rx.isdigit() else 0, {m["id"] for m in sent})
             if q.get("here") == ["1"]:  # the page is on screen: it sees new messages itself
                 ACTIVE[email] = time.time()
-            return reply(200, {"version": page_version(), "title": title(), "me": email, "host": host(), "members": members(), "working": working_now(), "working_in": working_in_now(), "unreachable": unreachable_now(), "seen": receipts(), "pages": pages_now(), "who": who_now(), "who_default": WHO_DEFAULT, "main": chat_main(), "looks": looks_now(), "faces": faces_now(), "names": chat_names(), **({"lodge": True, "groups": {g["thread"]: g for g in groups_now()}} if lodge_page() else {}), "reactions": got, "rx": rx, **desk_for(email), "terminals": terminals() if email and email == host() else {}, **({"layout": layout_now(), **({"active": active_wolts(), "status": wolt_statuses()} if email == host() else {})} if lodge_page() else {}), "messages": sent})
+            return reply(200, {"version": page_version(), "title": title(), "me": email, "host": host(), "members": members(), "working": working_now(), "working_in": working_in_now(), "unreachable": unreachable_now(), "seen": receipts(), "pages": pages_now(), "who": who_now(), "who_default": WHO_DEFAULT, "main": chat_main(), "looks": looks_now(), "faces": faces_now(), "names": chat_names(), **({"lodge": True, "groups": {g["thread"]: g for g in groups_now()}} if lodge_page() else {}), "reactions": got, "rx": rx, **desk_for(email), "terminals": terminals() if email and email == host() else {}, **({"layout": layout_now(), **({"active": active_wolts(), "status": wolt_statuses(), **({"lodge_url": lodge_origin()} if lodge_phone() and lodge_origin() else {})} if email == host() else {})} if lodge_page() else {}), "messages": sent})
         if path == "/api/sessions":  # a lodge phone: one wolt's sessions, for its card (the host's own lodge: the host only)
             if not lodge_page() or email != host():
                 return reply(404, {"error": "not found"})
