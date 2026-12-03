@@ -672,6 +672,10 @@ export function App() {
   // A lodge phone with a keyboard: hop between chats without the mouse, the way you hop between panes in a terminal.
   // Alt+↓/↑ the next and the previous chat (the list's own order), Alt+1…9 straight to one, Alt+` back to the chat you
   // were just in, ⌘K or Ctrl+K to the search box. After a hop the cursor is in the message box.
+  // a lodge phone on a wide screen has two places on its rail: Home (the lodge, and what waits on you) and Messages (the chats)
+  const [atHome, setAtHome] = useState(() => { try { return localStorage.getItem("lodge-place") !== "messages"; } catch { return true; } });
+  const place = (home: boolean) => { setAtHome(home); try { localStorage.setItem("lodge-place", home ? "home" : "messages"); } catch { /* fine */ } };
+  useEffect(() => { if (thread) place(false); }, [thread]);  // a chat opened from anywhere is in Messages
   const keys = useRef<{ ids: string[]; thread: string; last: string; on: boolean }>({ ids: [], thread: "", last: "", on: false });
   useEffect(() => { const k = keys.current; if (k.thread !== thread) { if (k.thread) k.last = k.thread; k.thread = thread; } }, [thread]);
   useEffect(() => {
@@ -1077,8 +1081,8 @@ export function App() {
       {!(chatsHome && !lobby) && <WoltStrip el={stripEl} state={state} person={person} open={strip} onClose={() => setStrip(false)} onPick={setWho} />}
       {chatsHome && !lobby ? <div className="flex-1 min-h-0 min-w-0 flex relative">
       {/* on a phone the chat list stays underneath an open chat, so swiping the chat away shows where you're going */}
-      {lodgeDesk && <Rail home={!thread} waiting={chatsByWolt(roots, replies, state, seen).filter((c) => c.fresh && c.last.kind === "wolt").length}
-        onHome={() => setThread("")} onNew={() => setStarting(true)} onApps={() => setAppsOpen(true)} onMenu={() => setMenu(!menu)} />}
+      {lodgeDesk && <Rail home={atHome && !thread} waiting={chatsByWolt(roots, replies, state, seen).filter((c) => c.fresh && c.last.kind === "wolt").length}
+        onHome={() => { setThread(""); place(true); }} onMessages={() => place(false)} onNew={() => setStarting(true)} onApps={() => setAppsOpen(true)} onMenu={() => setMenu(!menu)} />}
       {oneUI && !roomy ? <>
         <div className="flex-1 min-w-0 flex" aria-hidden={thread ? true : undefined} inert={!!thread}>
           <Sidebar full home={homeView} onRefresh={refresh} onInvite={() => setInviting(true)} state={state} ctx={ctx} roots={roots} replies={replies} seen={seen} current={thread} title={state.title || "shell"} menu={menu}
@@ -1090,7 +1094,7 @@ export function App() {
             <b className="text-[15px]">About this chat</b></div>
           <div className="flex-1 min-h-0 flex [&>aside]:w-full [&>aside]:border-l-0"><ChatSide key={thread} thread={thread} list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={ctx} room={state.who ? state.who[thread] || {} : undefined} fallback={state.who_default} host={state.host} main={state.main} /></div>
         </div>}</div></div>}</>
-      : twoPane ? <Sidebar home={homeView} onInvite={() => setInviting(true)} state={state} ctx={ctx} roots={roots} replies={replies} seen={seen} current={thread} title={state.title || "shell"} menu={menu} desk={desk}
+      : twoPane ? (lodgeDesk && atHome && !thread) ? null : <Sidebar home={homeView} onInvite={() => setInviting(true)} state={state} ctx={ctx} roots={roots} replies={replies} seen={seen} current={thread} title={state.title || "shell"} menu={menu} desk={desk}
         onMenu={() => setMenu(!menu)} onDesk={wide && DESK_BUTTON ? () => setDesk(!desk) : undefined} onOpen={open} onNew={() => setStarting(true)} onPick={setWho} onAgent={() => setAdding(true)} />
       : <div ref={chatList} onTouchStart={() => { touching.current = true; cancelAnimationFrame(springing.current); springing.current = 0; if (chatList.current) chatList.current.style.overflowY = ""; }} onTouchEnd={() => { touching.current = false; tuckSky(); }} onScroll={tuckSky}
         className={`flex-1 min-h-0 overflow-y-auto overscroll-contain pb-24`}>
@@ -1100,7 +1104,7 @@ export function App() {
         {!roots.length && <p className="text-center text-dim font-mono text-xs mt-6 px-6">No chats yet. Start one below.</p>}</>}
       </div>}
       {twoPane && <div className="flex-1 min-w-0 relative flex">{thread ? <><div className="flex-1 min-w-0 relative">{chatSheet(true)}</div>
-        {sideOn && !solo && <ChatSide key={thread} thread={thread} list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={ctx} room={state.who ? state.who[thread] || {} : undefined} fallback={state.who_default} host={state.host} main={state.main} />}</> : lodgeDesk ? <LodgeHome state={state} chats={chatsByWolt(roots, replies, state, seen)} onOpen={open} /> : <div className="flex-1 h-full grid place-items-center text-center px-8">
+        {sideOn && !solo && <ChatSide key={thread} thread={thread} list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={ctx} room={state.who ? state.who[thread] || {} : undefined} fallback={state.who_default} host={state.host} main={state.main} />}</> : lodgeDesk && atHome ? <LodgeHome state={state} chats={chatsByWolt(roots, replies, state, seen)} onOpen={open} /> : <div className="flex-1 h-full grid place-items-center text-center px-8">
         <div><div className="font-mono text-acc font-semibold">Pick a chat</div><div className="text-dim text-[13px] mt-1">or start a new one.</div></div></div>}</div>}
       {/* its own box for what a board or page fixes to the screen, so on a wide screen they fill this pane beside the chat */}
       {beside && <div className="flex-none w-[clamp(400px,38%,620px)] h-full border-l border-line relative overflow-hidden [transform:translateZ(0)]">{boardView}{pageView(true)}</div>}
