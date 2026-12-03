@@ -3,7 +3,7 @@
 import { Home as HomeIcon, Hammer, Menu as MenuIcon, MessageCircle, PanelLeftClose, PawPrint, Search, SquarePen, X } from "lucide-react";
 import { woltColor, woltFace, type Ctx } from "./Message";
 import { mood } from "./WoltStrip";
-import { threadTitle } from "./Threads";
+import { threadColor, threadTitle } from "./Threads";
 import type { ReactNode } from "react";
 import type { State } from "./room";
 import { preview, type Chat } from "./Home";
@@ -74,14 +74,14 @@ export function DeskList({ state, ctx, chats, current, onCollapse, onOpen, onNew
         return <button key={c.id} type="button" onClick={() => onOpen(c.id)} aria-current={c.id === current ? "true" : undefined}
           className={`w-[calc(100%-12px)] mx-1.5 flex items-center gap-2.5 px-2 py-1.5 rounded-[10px] border-0 text-left cursor-pointer transition-colors ${c.id === current ? "bg-[#f0d5c8]" : "bg-transparent hover:bg-[#18100a0d]"}`}>
           <span className="relative flex-none w-8 h-8">
-            {c.group ? c.group.slice(0, 2).map((w, i) => <img key={w} src={woltFace(w)} alt="" className={`pixel absolute w-[22px] h-[22px] rounded-full bg-paper ring-2 ring-paper ${i ? "right-0 bottom-0" : "left-0 top-0"}`} />)
+            {c.group ? c.group.slice(0, 2).map((w, i) => <img key={w} src={woltFace(w)} alt="" className={`pixel absolute top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-paper ring-2 ring-paper ${i ? "left-3" : "left-0 z-[1]"}`} />)
               : <img src={woltFace(c.wolt)} alt="" className="pixel w-8 h-8" />}
             {(busy || wait) && <i title={wait ? "waiting on you" : "working"} className={`absolute -right-0.5 -bottom-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-paper ${wait ? "bg-[#d99a1e]" : "bg-[#2f9e5b]"}`} />}
           </span>
           <span className="flex-1 min-w-0">
             <span className="flex items-baseline gap-2">
-              <b className={`flex-none max-w-[60%] truncate font-mono text-[13px] ${c.fresh ? "" : "font-semibold"}`} style={c.group ? undefined : { color: woltColor(c.wolt, ctx.wolts) }}>{c.group && titled(c) ? titled(c) : name(c)}</b>
-              {titled(c) && <span className="min-w-0 truncate text-[12px] text-dim">{c.group ? who(c) : titled(c)}</span>}
+              <b className={`flex-none max-w-[70%] truncate font-mono text-[13px] ${c.fresh ? "" : "font-semibold"}`} style={{ color: c.group ? threadColor(c.id) : woltColor(c.wolt, ctx.wolts) }}>{c.group && titled(c) ? titled(c) : name(c)}</b>
+              {titled(c) && !(c.group && c.group.every((w) => titled(c).toLowerCase().includes(w.toLowerCase()))) && <span className="min-w-0 truncate text-[12px] text-dim">{c.group ? who(c) : titled(c)}</span>}
               <small className="ml-auto flex-none font-mono text-[10.5px] text-dim">{alt && n <= 9 ? <kbd className="px-1 rounded border border-acc text-acc">{n}</kbd> : ago(c.last.at)}</small></span>
             <span className={`block truncate text-[12.5px] leading-snug ${c.fresh ? "text-ink font-medium" : "text-dim"}`}>
               {c.last.kind === "human" ? "You: " : c.group && c.last.kind === "wolt" ? c.last.wolt + ": " : ""}{preview(c.last).slice(0, 160)}</span>
@@ -108,7 +108,7 @@ export function ChatTabs({ tabs, current, state, ctx, onOpen, onClose }: { tabs:
           : `hover:bg-[#f5f1e866] rounded-t-[8px] ${i > 0 && !afterOn ? "before:absolute before:left-0 before:top-2 before:bottom-2 before:w-px before:bg-[#18100a26]" : ""}`}`}>
         <span className="relative flex-none w-[18px] h-[18px]"><img src={woltFace(c.group ? c.group[0] : c.wolt)} alt="" className={`pixel w-[18px] h-[18px] ${on ? "" : "opacity-80"}`} />
           {(busy || wait) && <i className={`absolute -right-1 -bottom-1 w-2 h-2 rounded-full ring-2 ${on ? "ring-paper" : "ring-[#d9d0c0]"} ${wait ? "bg-[#d99a1e]" : "bg-[#2f9e5b]"}`} />}</span>
-        <span className={`min-w-0 flex-1 truncate font-mono text-[12px] ${on ? "font-semibold" : c.fresh ? "font-semibold text-ink" : "text-[#5c4d3c]"}`} style={on && !c.group ? { color: woltColor(c.wolt, ctx.wolts) } : undefined}>{c.group ? titled(c) || who(c) : c.wolt}{!c.group && titled(c) && <span className="font-normal text-dim"> · {titled(c)}</span>}</span>
+        <span className={`min-w-0 flex-1 truncate font-mono text-[12px] ${on ? "font-semibold" : c.fresh ? "font-semibold text-ink" : "text-[#5c4d3c]"}`} style={on ? { color: c.group ? threadColor(c.id) : woltColor(c.wolt, ctx.wolts) } : undefined}>{c.group ? titled(c) || who(c) : c.wolt}{!c.group && titled(c) && <span className="font-normal text-dim"> · {titled(c)}</span>}</span>
         <button type="button" aria-label="Close this tab" title="Close tab" onClick={(e) => { e.stopPropagation(); onClose(c.id); }}
           className={`flex-none w-5 h-5 grid place-items-center rounded-md border-0 bg-transparent text-dim cursor-pointer hover:bg-[#18100a14] hover:text-ink ${on ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}><X size={13} /></button>
       </div>; })}
