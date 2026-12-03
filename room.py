@@ -112,6 +112,8 @@ create table if not exists reactions(msg text not null, who text not null, emoji
 create table if not exists reaction_log(n integer primary key autoincrement, msg text not null);
 create table if not exists groups(gid text primary key, thread text unique not null, lead text not null, members text not null,
   at real not null, closed integer not null default 0);
+create table if not exists door_codes(code_hash text primary key, email text not null, expires real not null);
+create table if not exists door_logins(token_hash text primary key, email text not null, at real not null);
 """
 CON = None
 
@@ -1101,6 +1103,60 @@ def members():
 # or bring itself back (see for_wolt), so it costs nothing. The room's host can pause, bring back or remove any agent; a
 # person can do so with their own agents; nobody else can. An agent can pause itself, and that is all: bringing one back
 # is a person's switch. Removed, its key stops working at once.
+# A lodge phone's local door: on the lodge's own computer, you are whoever holds a login that a one-time code left in
+# your browser. The code is made by the phone's own command (which can write this room's data, as its owner can), works
+# once and not for long; what is kept of a code or a login is only its hash. No address or header is ever identity.
+DOOR_CODE_FOR = 600  # seconds a code can be traded in
+DOOR_LOGINS = 20     # logins kept per person: the oldest go first
+
+
+def door_code(email):
+    """A new one-time code for this person, who must be on the room's list. Older unused codes of theirs stop working."""
+    who = find_person(email)
+    if not who:
+        raise ValueError("not on this room's list")
+    code = secrets.token_urlsafe(24)
+    with tx() as c:
+        c.execute("delete from door_codes where email = ? or expires < ?", (who, time.time()))
+        c.execute("insert into door_codes (code_hash, email, expires) values (?, ?, ?)", (key_hash(code), who, time.time() + DOOR_CODE_FOR))
+    return code
+
+
+def door_enter(code):
+    """Trade a code for a login: the login's token, or None. The code is spent whether or not it was still good."""
+    if not code or len(code) > 200:
+        return None
+    with LOCK, tx() as c:
+        row = c.execute("select email, expires from door_codes where code_hash = ?", (key_hash(code),)).fetchone()
+        c.execute("delete from door_codes where code_hash = ? or expires < ?", (key_hash(code), time.time()))
+        if not row or row["expires"] < time.time() or not find_person(row["email"]):
+            return None
+        token = secrets.token_urlsafe(32)
+        c.execute("insert into door_logins (token_hash, email, at) values (?, ?, ?)", (key_hash(token), row["email"], time.time()))
+        c.execute("delete from door_logins where email = ? and token_hash not in (select token_hash from door_logins where email = ? order by at desc limit ?)",
+                  (row["email"], row["email"], DOOR_LOGINS))
+    return token
+
+
+def door_who(token):
+    """Whose login this is, or "". Someone taken off the room's list is nobody, whatever their browser still holds."""
+    if not token or len(token) > 200:
+        return ""
+    row = q("select email from door_logins where token_hash = ?", key_hash(token))
+    return row[0]["email"] if row and find_person(row[0]["email"]) else ""
+
+
+def door_sign_out(email=None):
+    """End every login (of one person, or of everyone) and every unused code."""
+    with tx() as c:
+        if email:
+            c.execute("delete from door_logins where email = ?", (find_person(email) or email.lower(),))
+            c.execute("delete from door_codes where email = ?", (find_person(email) or email.lower(),))
+        else:
+            c.execute("delete from door_logins")
+            c.execute("delete from door_codes")
+
+
 def host():
     """The room's host: the first person put on its list who isn't a guest (the one who opened the room)."""
     row = q("select email from people where guest = 0 order by rowid limit 1")
@@ -1410,6 +1466,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """Behind Cloudflare Access the email comes from Access. In --dev, ?as= or a cookie picks who you are."""
         if LOCAL:  # a room on this computer only: the link's token says who you are, never a header or an address
             email = LOCAL.get(self.local_token(), "") if self.local_host() else (OUTSIDE.who(self.outside_token()) or "") if self.outside_host() else ""
+        elif lodge_phone():  # a lodge phone has two doors, and the call itself never gets to say which one it used
+            if self.at_home():  # on its own computer: the login a one-time code left in this browser
+                email = door_who(self.door_token())
+            elif ACCESS_TEAM and ACCESS_AUD:  # from anywhere else: the signed login, checked against the keys of the team that signed it
+                email = access_email(self.headers.get("Cf-Access-Jwt-Assertion") or "")
+            else:  # from anywhere else, with that door shut
+                email = ""
         elif ACCESS_TEAM and ACCESS_AUD:  # trust the signed login, not a header anyone on this computer could send
             email = access_email(self.headers.get("Cf-Access-Jwt-Assertion") or "")
         else:
@@ -1421,6 +1484,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.seen = email
         found = find_person(email)
         return (found, people()[found]) if found else (None, None)
+
+    PASSED_ON = ("Cf-Connecting-Ip", "Cf-Ray", "Cf-Access-Jwt-Assertion", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip", "Forwarded", "Via")
+
+    def at_home(self):
+        """A lodge phone's local door: this computer calling this computer's own name, with nothing on the call that a
+        tunnel or a proxy in front leaves there. The lodge passes outside calls on to its apps from this computer and
+        under this computer's name, so the address and the name alone don't tell home from outside; what a proxy adds
+        does. Those headers are only ever a reason to refuse this door, never a reason to open one: a call that hides
+        them still needs a login that only a code made on this computer can leave."""
+        return lodge_phone() and not LOCAL and self.local_host() and not any(self.headers.get(h) for h in self.PASSED_ON)
+
+    def door_token(self):
+        """A lodge phone's local login, from its cookie. One cookie per port, as for a local room: phones don't mix."""
+        cookie = dict(c.strip().split("=", 1) for c in (self.headers.get("Cookie") or "").split(";") if "=" in c)
+        return cookie.get(f"lp{self.server.server_address[1]}", "")
 
     def local_host(self):
         """Only this computer's own address counts, so another site can't point a name of its own at the room. And only
@@ -1485,7 +1563,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if LOCAL:
             return here or ({f"https://{OUTSIDE.host}"} if self.outside_host() else set())
         got = urllib.parse.urlsplit(os.environ.get("SHELLPHONE_URL") or "")  # a room behind a login: the address it was set up with (docs/hosting.md)
-        return ({f"{got.scheme}://{got.netloc}"} if got.scheme in ("http", "https") and got.netloc else set()) | (here if DEV else set())
+        return ({f"{got.scheme}://{got.netloc}"} if got.scheme in ("http", "https") and got.netloc else set()) | (here if DEV or self.at_home() else set())  # a lodge phone is also open on its own computer
 
     def not_ours(self):
         """Why this POST isn't taken, or None. It is taken from the room's own page: its Origin is exactly the room's
@@ -1538,7 +1616,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """How this call came in, told from the connection itself, never from anything the caller sends as data:
         (the way, whether that is this computer). What the room's rules (CORE) are asked with."""
         if not LOCAL:
-            return "access", False
+            return ("local", True) if self.at_home() else ("access", False)
         return ("local", True) if self.local_host() else ("tunnel", False) if self.outside_host() else ("unknown", False)
 
     def link_call(self, email, body, post=False):
@@ -1607,6 +1685,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path == "/lodge/connector.py":  # a guest lodge needs nothing but its invite: it fetches the connector from here
                 return self.send(200, (HERE / "connector.py").read_bytes(), "text/x-python; charset=utf-8")
             return self.send(*for_wolt(self.call("GET"), l))
+        if path == "/" and q.get("k") and self.at_home():
+            token = door_enter(q["k"][0])
+            if not token:
+                return self.send(403, b"This link was already used, or is too old. Make a new one: lodgephone open", "text/plain; charset=utf-8")
+            self.send_response(303)  # the login goes in a cookie only this page's own address gets; the code leaves the address bar
+            self.send_header("Set-Cookie", f"lp{self.server.server_address[1]}={token}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict")
+            self.send_header("Location", "/")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
         if LOCAL and path == "/" and q.get("k") and self.local_host() and q["k"][0] in LOCAL:
             self.send_response(303)  # keep the token in a cookie and out of the address bar
             self.send_header("Set-Cookie", f"sp{self.server.server_address[1]}={q['k'][0]}; Path=/; HttpOnly; SameSite=Strict")
@@ -1629,6 +1718,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path in ("/", "/index.html"):
             if not p and self.outside_host():  # no cookie yet: the page that takes the token from the link, or asks a guest's name
                 return self.send(200, OUTSIDE.enter_page().encode(), "text/html; charset=utf-8")
+            if not p and lodge_phone() and not LOCAL and not self.seen:
+                if self.at_home():
+                    return self.send(403, b"This Lodge Phone doesn't know this browser yet. On this computer, run: lodgephone open", "text/plain; charset=utf-8")
+                if not (ACCESS_TEAM and ACCESS_AUD):
+                    return self.send(403, b"This Lodge Phone is open on its own computer only. To open it from here, its owner runs: lodgephone share", "text/plain; charset=utf-8")
             if not p:
                 who = f" You're signed in as {self.seen}." if self.seen else ""
                 return self.send(403, f"You're not on this room's list.{who}".encode(), "text/plain; charset=utf-8")
@@ -2317,6 +2411,8 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("serve"); s.add_argument("--port", type=int, default=4090); s.add_argument("--dev", action="store_true")
     s = sub.add_parser("add-person"); s.add_argument("email"); s.add_argument("name")
+    s = sub.add_parser("door-code", help="a lodge phone: a one-time code for its local door (see lodgephone open)"); s.add_argument("email")
+    s = sub.add_parser("door-sign-out", help="a lodge phone: end every local login (of one person, or of everyone)"); s.add_argument("email", nargs="?")
     s = sub.add_parser("add-lodge"); s.add_argument("wolt"); s.add_argument("owner")
     s.add_argument("--creature", default="raccoon"); s.add_argument("--voice"); s.add_argument("--url", default="http://127.0.0.1:4090")
     s = sub.add_parser("voice"); s.add_argument("wolt"); s.add_argument("voice", nargs="?", help="a voice name, or off; leave out to see it")
@@ -2340,10 +2436,9 @@ def main():
         print(f"shellphone room on http://127.0.0.1:{a.port}" + (" (dev: pick who you are with ?as=EMAIL)" if DEV else ""), flush=True)
         if lodge_phone() and DEV:
             sys.exit("SHELLPHONE_LODGE is set: --dev (pick who you are with ?as=) is off for a lodge phone.")
-        if lodge_phone() and not (ACCESS_TEAM and ACCESS_AUD):  # a lodge phone holds your wolts: no login check, no room
-            sys.exit("SHELLPHONE_LODGE is set, so this room opens only behind Cloudflare Access: set SHELLPHONE_ACCESS_TEAM and "
-                     "SHELLPHONE_ACCESS_AUD (the team domain and the Access app's AUD tag).")
-        if not DEV and not (ACCESS_TEAM and ACCESS_AUD):
+        if lodge_phone() and not (ACCESS_TEAM and ACCESS_AUD):  # a lodge phone holds your wolts: with no signed login to check, it is open on this computer only
+            print("This Lodge Phone is open on this computer only (lodgephone open). To open it from elsewhere behind a Cloudflare login: lodgephone share", flush=True)
+        if not DEV and not lodge_phone() and not (ACCESS_TEAM and ACCESS_AUD):
             print("WARNING: SHELLPHONE_ACCESS_TEAM and SHELLPHONE_ACCESS_AUD aren't set, so the room believes the email in a plain "
                   "request header: anything that can reach this port can speak as anyone. Set them (see the shellphone-host skill).", flush=True)
         try:  # agents fetch this commit's connector from GitHub, so it must be pushed there
@@ -2368,6 +2463,14 @@ def main():
         print(json.dumps(layout_now(), indent=2))
     elif a.cmd == "add-person":
         add_person(a.email, a.name)
+    elif a.cmd == "door-code":
+        try:
+            print(door_code(a.email))
+        except ValueError as e:
+            sys.exit(f"{a.email}: {e}")
+    elif a.cmd == "door-sign-out":
+        door_sign_out(a.email)
+        print("signed out: " + (a.email or "everyone"))
     elif a.cmd == "add-lodge":
         print(json.dumps(lodge_file(a.wolt, a.owner, a.creature, a.voice, a.url), indent=2))
     elif a.cmd == "invite":
