@@ -19,7 +19,7 @@ import { AddAgentSheet } from "./AddAgent";
 import { ThreadWho } from "./ThreadWho";
 import { NewChatSheet, ToSheet } from "./NewChat";
 import { Home, chatsByWolt } from "./Home";
-import { ChatTabs, DeskList, LodgeHome, Rail, TrayTabs, WoltsPage, deskOrder, type Spot } from "./Lodge";
+import { ChatTabs, DeskList, LodgeHome, Rail, SiteView, TrayTabs, WoltsPage, deskOrder, type Spot } from "./Lodge";
 import { StatusBoard, StatusLine, WoltBoard, type Event as StatusEvent } from "./Status";
 import { InboxSheet, ThreadFooter, chatRows, threadColor, threadTitle, threadWallpaper, ThreadHat, nameChats, named, useChatsHome, unread, rootFresh, useSeen } from "./Threads";
 import { Menu } from "./Menu";
@@ -608,6 +608,7 @@ export function App() {
   const [paging, setPaging] = useState("");  // the page open full screen, by id
   const [trayOpen, setTrayOpen] = useState(() => { try { return localStorage.getItem("lodge-tray") === "1"; } catch { return false; } });  // a lodge phone on a wide screen: the tray beside the chat
   const setTray2 = (to: boolean) => { setTrayOpen(to); try { localStorage.setItem("lodge-tray", to ? "1" : "0"); } catch { /* fine */ } };
+  const [siteOn, setSiteOn] = useState(false);  // the tray is on the wolt's site
   const [board, setBoard] = useState<{ wolt: string; thread: string; history: StatusEvent[] | null; plain?: boolean } | null>(null);  // a lodge phone: a wolt's board, open (plain: its words and history, not its page)
   // the desk: on a wide screen, your wolts' terminals beside the chat (Desk.tsx). Remembered on this computer.
   const wide = typeof window !== "undefined" && window.matchMedia("(min-width: 1100px)").matches;
@@ -1066,25 +1067,25 @@ export function App() {
     ...(paging && !trayPages.slice(0, 8).some((p) => p.id === paging) ? [{ key: "p:" + paging, label: trayPages.find((p) => p.id === paging)?.title || "Page" }] : [])];
   // the wolt's site, pinned at the end of the tray's tabs. It opens in a tab of its own, at the lodge's address: the phone's page frames nothing
   const traySite = (() => { const term = thread ? chatNow().term : ""; try { const u = term ? new URL(term) : null; return u && u.protocol === "https:" && trayWolt ? `${u.origin}/wolt/${encodeURIComponent(trayWolt)}/site/` : ""; } catch { return ""; } })();
-  const trayAt = paging ? "p:" + paging : boardOn ? "board" : "";
+  const trayAt = paging ? "p:" + paging : boardOn ? "board" : siteOn && trayWolt ? "site" : "";
   const trayMemo = useRef<Record<string, string>>({});  // what each chat's tray was on, so coming back to a chat brings its tray back with it
-  const pickTray = (key: string) => { trayMemo.current[thread] = key; if (key === "board") { setPaging(""); if (trayWolt) openBoard(trayWolt); } else { setBoard(null); setPaging(key.slice(2)); } };
+  const pickTray = (key: string) => { trayMemo.current[thread] = key; setSiteOn(key === "site"); if (key === "site") { setPaging(""); setBoard(null); } else if (key === "board") { setPaging(""); if (trayWolt) openBoard(trayWolt); } else { setBoard(null); setPaging(key.slice(2)); } };
   const openTray = () => { setTray2(true); if (!paging && !boardOn) { if (trayPages[0]) setPaging(trayPages[0].id); else if (trayWolt && state.status?.[trayWolt]) openBoard(trayWolt); } };
-  const closeTray = () => { setTray2(false); setPaging(""); setBoard(null); };
-  const beside = lodgeDesk && broad && !!thread && (trayOpen || !!paging || boardOn);
+  const closeTray = () => { setTray2(false); setPaging(""); setBoard(null); setSiteOn(false); };
+  const beside = lodgeDesk && broad && !!thread && (trayOpen || !!paging || boardOn || siteOn);
   keys.current.tray = () => { if (!lodgeDesk || !broad || !thread) return; if (beside) closeTray(); else openTray(); };
   // the tray follows the wolt: a page that arrives in the open chat while the tray is out takes the tray, as a push to its viewport would
   const newest = useRef<{ thread: string; id: string }>({ thread: "", id: "" });
   useEffect(() => {
     const id = trayPages[0]?.id || "", was = newest.current;
     newest.current = { thread, id };
-    if (was.thread === thread && id && id !== was.id && lodgeDesk && broad && trayOpen) { trayMemo.current[thread] = "p:" + id; setBoard(null); setPaging(id); }
+    if (was.thread === thread && id && id !== was.id && lodgeDesk && broad && trayOpen) { trayMemo.current[thread] = "p:" + id; setSiteOn(false); setBoard(null); setPaging(id); }
   }, [thread, trayPages[0]?.id]);
   // an open tray is never empty while its chat has something to show: with nothing picked, it takes the newest page, or else the board
   useEffect(() => {
-    if (!(lodgeDesk && broad && thread && trayOpen) || paging || boardOn) return;
+    if (!(lodgeDesk && broad && thread && trayOpen) || paging || boardOn || siteOn) return;
     if (trayPages[0]) setPaging(trayPages[0].id); else if (trayWolt && state.status?.[trayWolt]) openBoard(trayWolt);
-  }, [lodgeDesk, broad, thread, trayOpen, paging, boardOn, trayPages[0]?.id]);
+  }, [lodgeDesk, broad, thread, trayOpen, paging, boardOn, siteOn, trayPages[0]?.id]);
   // each chat has its own tray: switching chat puts the tray on what that chat's was on, or else on the newest thing its wolt showed
   const trayFor = useRef(thread);
   useEffect(() => {
@@ -1092,7 +1093,9 @@ export function App() {
     trayFor.current = thread;
     if (!lodgeDesk || !broad) return;
     const want = trayMemo.current[thread] || "", has = !!(trayWolt && state.status?.[trayWolt]);
+    setSiteOn(false);
     if (!thread || !trayOpen) { setPaging(""); setBoard(null); }
+    else if (want === "site" && trayWolt) { setPaging(""); setBoard(null); setSiteOn(true); }
     else if (want.startsWith("p:") && trayPages.some((p) => "p:" + p.id === want)) { setBoard(null); setPaging(want.slice(2)); }
     else if (want === "board" && has) { setPaging(""); openBoard(trayWolt); }
     else if (trayPages[0]) { setBoard(null); setPaging(trayPages[0].id); }
@@ -1177,9 +1180,9 @@ export function App() {
         <div><div className="font-mono text-acc font-semibold">Pick a chat</div><div className="text-dim text-[13px] mt-1">or start a new one.</div></div></div>}</div>}
       {/* its own box for what a board or page fixes to the screen, so on a wide screen they fill this pane beside the chat */}
       {beside && <div className="flex-none w-[clamp(420px,42%,720px)] h-full border-l border-[#b3a68c] flex flex-col bg-paper">
-        <TrayTabs items={trayItems} at={trayAt} wolt={trayWolt} site={traySite} onPick={pickTray} onClose={closeTray} />
-        <div className="flex-1 min-h-0 relative overflow-hidden [transform:translateZ(0)]">{boardView}{pageView(true)}
-          {!paging && !boardOn && <div className="absolute inset-0 grid place-items-center px-8 text-center"><div><div className="font-mono font-semibold text-acc">Nothing here yet</div>
+        <TrayTabs items={trayItems} at={trayAt} wolt={trayWolt} site={!!trayWolt} onPick={pickTray} onClose={closeTray} />
+        <div className="flex-1 min-h-0 relative overflow-hidden [transform:translateZ(0)]">{trayAt === "site" ? <SiteView key={trayWolt} wolt={trayWolt} full={traySite || undefined} /> : <>{boardView}{pageView(true)}</>}
+          {!paging && !boardOn && trayAt !== "site" && <div className="absolute inset-0 grid place-items-center px-8 text-center"><div><div className="font-mono font-semibold text-acc">Nothing here yet</div>
             <div className="mt-1 text-[13px] text-dim">What {trayWolt || "this wolt"} shows you lands here: its board, and any page it sends in this chat.</div></div></div>}</div></div>}
       </div> : <>
         {chatsHome && <button type="button" onClick={() => setLobby(false)} className="flex-none flex items-center gap-1 px-3 py-2 border-0 border-b border-line bg-panel font-mono text-[12px] text-acc text-left cursor-pointer">

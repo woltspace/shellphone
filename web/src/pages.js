@@ -65,6 +65,28 @@ export function sealed(html, inline = false) {
     + `${LOCK}<meta name="viewport" content="width=device-width,initial-scale=1">${HELPER}${LINKS}${SAYS}${inline ? TOLD : ""}${body}`;
 }
 
+// A page of a wolt's own site, sealed for the tray like any page. One thing more than a posted page has: a tap on a link
+// to another page of the same site asks the app to show that page here ("go", with the path it works out from where
+// this page is). The frame still goes nowhere by itself; the app checks the path and fetches the page as it did this one.
+export function sealedSite(html, page) {
+  // the page's name goes into a script: only a name the room itself would fetch is written there, and never a "<"
+  const name = goOf({ type: "go", path: String(page || "") }) || "index.html";
+  const at = JSON.stringify("https://x.invalid/" + name).replace(/</g, "\\u003c");
+  const GO = `<script>addEventListener("click",(e)=>{const a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a)return;`
+    + `const h=a.getAttribute("href")||"";if(h.charAt(0)==="#")return;let u;try{u=new URL(h,${at})}catch(_){return}if(u.hostname!=="x.invalid")return;`
+    + `e.preventDefault();parent.postMessage({shellphone:1,type:"go",path:u.pathname.slice(1)},"*")},true);</script>`;
+  const body = String(html || "").replace(/^\uFEFF?\s*<!doctype[^>]*>/i, "");
+  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}">`
+    + `${LOCK}<meta name="viewport" content="width=device-width,initial-scale=1">${LINKS}${GO}${body}`;
+}
+
+// the page of the site a sealed site page asks to go to, or "": plain names a few folders deep, an .html page, as the room itself checks
+export function goOf(d) {
+  if (!d || d.type !== "go" || typeof d.path !== "string") return "";
+  const p = d.path.endsWith("/") || d.path === "" ? d.path + "index.html" : d.path;
+  return /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}(\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}){0,5}$/.test(p) && p.endsWith(".html") ? p : "";
+}
+
 export function after(have, got) {
   const last = have.length ? have[have.length - 1].n : 0;
   return (got || []).filter((c) => c && typeof c.n === "number" && c.n > last).sort((a, b) => a.n - b.n)

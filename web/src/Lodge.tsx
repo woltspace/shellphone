@@ -9,7 +9,9 @@ import type { State } from "./room";
 import { preview, type Chat } from "./Home";
 import { LodgeScene } from "./LodgeScene";
 import { QUOTES } from "./lodgeArt";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { goOf, linkOf, sealedSite } from "./pages";
+import { LinkAsk } from "./Page";
 
 export type Spot = "home" | "messages" | "wolts";
 
@@ -122,18 +124,59 @@ export function ChatTabs({ tabs, current, state, ctx, onOpen, onClose }: { tabs:
 
 // The tray beside a chat: what that wolt has to show you, one tab each. Its board, then the pages it sent in this chat.
 export type TrayItem = { key: string; label: string };
-export function TrayTabs({ items, at, wolt, site, onPick, onClose }: { items: TrayItem[]; at: string; wolt: string; site?: string; onPick: (key: string) => void; onClose: () => void }) {
+export function TrayTabs({ items, at, wolt, site, onPick, onClose }: { items: TrayItem[]; at: string; wolt: string; site?: boolean; onPick: (key: string) => void; onClose: () => void }) {
   return <div role="tablist" aria-label={wolt ? `What ${wolt} shows you` : "Beside the chat"} className="flex-none flex items-center gap-1 h-9 pl-2 pr-1 bg-[#d9d0c0] border-b border-[#c4b89e]">
     {wolt && (site
-      ? <a href={site} target="_blank" rel="noopener noreferrer" title={`${wolt}'s site (opens in a tab of its own)`} aria-label={`${wolt}'s site`}
-          className="flex-none inline-flex items-center gap-1.5 h-7 pl-1 pr-2 mr-0.5 rounded-md font-mono text-[12px] font-semibold text-ink no-underline hover:bg-paper hover:shadow-[0_1px_2px_#18100a1f] transition-colors">
-          <img src={woltFace(wolt)} alt="" className="pixel w-5 h-5" />Site</a>
+      ? <button type="button" role="tab" aria-selected={at === "site"} title={`${wolt}'s site`} onClick={() => onPick("site")}
+          className={`flex-none inline-flex items-center gap-1.5 h-7 pl-1 pr-2 mr-0.5 rounded-md border-0 font-mono text-[12px] cursor-pointer transition-colors ${at === "site" ? "bg-paper text-ink font-semibold shadow-[0_1px_2px_#18100a1f]" : "bg-transparent text-[#5c4d3c] font-semibold hover:bg-[#f5f1e866]"}`}>
+          <img src={woltFace(wolt)} alt="" className="pixel w-5 h-5" />Site</button>
       : <img src={woltFace(wolt)} alt="" className="pixel flex-none w-5 h-5 mx-1" />)}
     <div className="min-w-0 flex-1 flex items-center gap-1 overflow-x-auto [scrollbar-width:none]">
       {items.map((t) => <button key={t.key} type="button" role="tab" aria-selected={t.key === at} title={t.label} onClick={() => onPick(t.key)}
         className={`flex-none max-w-[170px] truncate h-7 px-2.5 rounded-md border-0 font-mono text-[12px] cursor-pointer transition-colors ${t.key === at ? "bg-paper text-ink font-semibold shadow-[0_1px_2px_#18100a1f]" : "bg-transparent text-[#5c4d3c] hover:bg-[#f5f1e866]"}`}>{t.label}</button>)}
     </div>
     <button type="button" aria-label="Close the tray" title="Close (Alt+\\)" onClick={onClose} className="flex-none w-7 h-7 grid place-items-center rounded-md border-0 bg-transparent text-dim cursor-pointer hover:bg-[#18100a14] hover:text-ink"><X size={15} /></button>
+  </div>;
+}
+
+// A wolt's site in the tray: one page of it at a time, fetched by the phone's server from the lodge and drawn sealed, like
+// its board. It keeps itself fresh while it is on screen, a link to another page of the same site opens that page here,
+// and the whole site, with everything a sealed page can't load, is one tap away in a tab of its own.
+export function SiteView({ wolt, full }: { wolt: string; full?: string }) {
+  const [page, setPage] = useState("index.html"), [html, setHtml] = useState<string | null>(null), [gone, setGone] = useState(false), [ask, setAsk] = useState("");
+  const frame = useRef<HTMLIFrameElement>(null), have = useRef<string | null>(null);
+  useEffect(() => {
+    let stop = false;
+    const load = () => { if (document.visibilityState !== "visible") return;
+      fetch(`/api/site?wolt=${encodeURIComponent(wolt)}&page=${encodeURIComponent(page)}`, { cache: "no-store" }).then((r) => r.ok ? r.json() : Promise.reject()).then((d) => {
+        if (stop) return; setGone(false);
+        if (d.html !== have.current) { have.current = d.html; setHtml(sealedSite(d.html || "", page)); }  // redrawn only when the wolt changed it
+      }).catch(() => { if (!stop && have.current === null) setGone(true); }); };
+    have.current = null; setHtml(null); setGone(false); load();
+    const t = window.setInterval(load, 3000);
+    return () => { stop = true; clearInterval(t); };
+  }, [wolt, page]);
+  useEffect(() => {
+    const hear = (e: MessageEvent) => {
+      const d = e.data;
+      if (!frame.current || e.source !== frame.current.contentWindow || !d || d.shellphone !== 1) return;  // only this frame
+      const go = goOf(d), link = linkOf(d);
+      if (go) setPage(go); else if (link) setAsk(link);
+    };
+    addEventListener("message", hear);
+    return () => removeEventListener("message", hear);
+  }, []);
+  const b = "flex-none h-7 px-2 inline-flex items-center gap-1 rounded-md border-0 bg-transparent font-mono text-[11.5px] text-dim cursor-pointer no-underline hover:bg-[#18100a14] hover:text-ink";
+  return <div className="absolute inset-0 flex flex-col bg-paper">
+    <div className="flex-none flex items-center gap-1 h-9 pl-3 pr-1.5 border-b border-line bg-panel">
+      {page !== "index.html" && <button type="button" onClick={() => setPage("index.html")} className={b} title="The site's front page">⌂</button>}
+      <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-dim">{wolt}'s site{page !== "index.html" ? ` · ${page}` : ""}</span>
+      {full && <a href={full + (page === "index.html" ? "" : page)} target="_blank" rel="noopener noreferrer" className={b} title="The whole site, in a tab of its own"><ExternalLink size={13} />full site</a>}
+    </div>
+    {html !== null ? <iframe ref={frame} title={`${wolt}'s site`} srcDoc={html} sandbox="allow-scripts" referrerPolicy="no-referrer" allow="" className="min-h-0 flex-1 border-0 bg-white" />
+      : <div className="flex-1 grid place-items-center px-8 text-center font-mono text-sm text-dim">{gone ? (page === "index.html" ? `${wolt} has no site page to show here yet.` : "That page isn't there.") : "…"}</div>}
+    <div className="flex-none px-4 py-1.5 border-t border-line text-center font-mono text-[10.5px] text-dim">🔒 Sealed copy: it shows what the page itself holds. Pictures, styles and scripts kept in other files don't load here.</div>
+    {ask && <LinkAsk url={ask} close={() => setAsk("")} />}
   </div>;
 }
 
