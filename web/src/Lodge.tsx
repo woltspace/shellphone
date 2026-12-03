@@ -124,13 +124,15 @@ export function ChatTabs({ tabs, current, state, ctx, onOpen, onClose }: { tabs:
 export type TrayItem = { key: string; label: string };
 export function TrayTabs({ items, at, wolt, site, onPick, onClose }: { items: TrayItem[]; at: string; wolt: string; site?: string; onPick: (key: string) => void; onClose: () => void }) {
   return <div role="tablist" aria-label={wolt ? `What ${wolt} shows you` : "Beside the chat"} className="flex-none flex items-center gap-1 h-9 pl-2 pr-1 bg-[#d9d0c0] border-b border-[#c4b89e]">
-    {wolt && <img src={woltFace(wolt)} alt="" className="pixel flex-none w-[18px] h-[18px] mr-1" />}
+    {wolt && (site
+      ? <a href={site} target="_blank" rel="noopener noreferrer" title={`${wolt}'s site (opens in a tab of its own)`} aria-label={`${wolt}'s site`}
+          className="flex-none inline-flex items-center gap-1.5 h-7 pl-1 pr-2 mr-0.5 rounded-md font-mono text-[12px] font-semibold text-ink no-underline hover:bg-paper hover:shadow-[0_1px_2px_#18100a1f] transition-colors">
+          <img src={woltFace(wolt)} alt="" className="pixel w-5 h-5" />Site</a>
+      : <img src={woltFace(wolt)} alt="" className="pixel flex-none w-5 h-5 mx-1" />)}
     <div className="min-w-0 flex-1 flex items-center gap-1 overflow-x-auto [scrollbar-width:none]">
       {items.map((t) => <button key={t.key} type="button" role="tab" aria-selected={t.key === at} title={t.label} onClick={() => onPick(t.key)}
-        className={`flex-[0_1_auto] min-w-[52px] max-w-[180px] truncate h-7 px-2.5 rounded-md border-0 font-mono text-[12px] cursor-pointer transition-colors ${t.key === at ? "bg-paper text-ink font-semibold shadow-[0_1px_2px_#18100a1f]" : "bg-transparent text-[#5c4d3c] hover:bg-[#f5f1e866]"}`}>{t.label}</button>)}
+        className={`flex-none max-w-[170px] truncate h-7 px-2.5 rounded-md border-0 font-mono text-[12px] cursor-pointer transition-colors ${t.key === at ? "bg-paper text-ink font-semibold shadow-[0_1px_2px_#18100a1f]" : "bg-transparent text-[#5c4d3c] hover:bg-[#f5f1e866]"}`}>{t.label}</button>)}
     </div>
-    {site && <a href={site} target="_blank" rel="noopener noreferrer" title={`${wolt}'s site, in a tab of its own`}
-      className="flex-none inline-flex items-center gap-1 h-7 px-2.5 rounded-md font-mono text-[12px] font-semibold text-acc no-underline hover:bg-[#f5f1e866]"><ExternalLink size={13} />Site</a>}
     <button type="button" aria-label="Close the tray" title="Close (Alt+\\)" onClick={onClose} className="flex-none w-7 h-7 grid place-items-center rounded-md border-0 bg-transparent text-dim cursor-pointer hover:bg-[#18100a14] hover:text-ink"><X size={15} /></button>
   </div>;
 }
