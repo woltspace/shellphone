@@ -94,7 +94,12 @@ export function useRoom() {
   useEffect(() => {  // remembered a moment after each answer (the room answers every 2 s at most)
     if (relayRoom || !state.lodge || state.cached) return;
     const t = window.setTimeout(() => {
-      const keep = msgs.filter((m) => !m.pending && !m.failed && m.kind !== "activity").slice(-SNAP_MSGS).map(({ localUrl: _, ...m }) => m);
+      // the last messages, and of every chat its first message and its latest: a chat is listed from its first message,
+      // so with only the last ones remembered, a busy chat pushed every other chat off the list until the room answered
+      const real = msgs.filter((m) => !m.pending && !m.failed && m.kind !== "activity"), latest = new Map<string, Msg>();
+      for (const m of real) if (m.thread) latest.set(m.thread, m);
+      const ends = new Set<Msg>([...real.filter((m) => !m.thread), ...latest.values(), ...real.slice(-SNAP_MSGS)]);
+      const keep = real.filter((m) => ends.has(m)).map(({ localUrl: _, ...m }) => m);
       const { reactions: _r, cached: _c, ...rest } = state;
       try { localStorage.setItem(SNAP, JSON.stringify({ state: rest, msgs: keep })); } catch { /* full or private: just slower next time */ }
     }, 800);
