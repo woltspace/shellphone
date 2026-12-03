@@ -15,6 +15,7 @@ A wolt's message becomes a voice note from this computer's speech server when th
         # Their wolts sign themselves up with the code (POST /lodge/join), picking their own name, creature and, if wanted, a voice.
         # (SHELLPHONE_CF_ID/SECRET add a Cloudflare service token; SHELLPHONE_PASS picks the password)
 """
+import html, html.parser, http.client
 import argparse, base64, contextlib, getpass, hashlib, http.server, json, mimetypes, os, re, secrets, shutil, socket, sqlite3, subprocess, sys, threading, time, urllib.parse, urllib.request, uuid
 from pathlib import Path
 
@@ -1181,25 +1182,63 @@ def wolt_board(wolt):
 SITE_PAGE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}){0,5}")  # plain names, a few folders deep: no "..", no leading dot or slash, nothing a URL treats specially
 
 
-SITE_FILES, SITE_FILE, SITE_COPY, SITE_TIME = 24, 400_000, 2_500_000, 8  # of one page: how many of its own files are folded in, how big each may be, the whole copy, and the seconds all of it may take
+SITE_FILES, SITE_FILE, SITE_COPY, SITE_TIME = 24, 400_000, 2_500_000, 8  # of one page: how many of its own files are folded in, how big each may be, the whole copy in bytes, and the seconds all of it may take
 SITE_KINDS = {"text/css": None, "image/png": "image/png", "image/jpeg": "image/jpeg", "image/gif": "image/gif", "image/webp": "image/webp", "image/svg+xml": "image/svg+xml"}
 
 
-def site_get(wolt, path, kinds, most):
-    """One file of one wolt's own site, from the host's lodge: (its bytes, its type), or None. The lodge's own answer or
-    none (no redirect is followed, no proxy used), of a type asked for, and no bigger than allowed."""
-    class Stay(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, *a, **kw):
+def read_until(read, most, until, clock=time.monotonic):
+    """Read what `read(n)` gives, a piece at a time, or None: when it is more than `most` bytes, or when the time is up
+    before it has all come. A sender that keeps a trickle going can't hold the room past its deadline."""
+    got, size = [], 0
+    while True:
+        if clock() > until:
             return None
-    try:
-        with urllib.request.build_opener(Stay, urllib.request.ProxyHandler({})).open(LODGE_API + f"/wolt/{wolt}/site/{path}", timeout=4) as r:
-            kind = r.headers.get_content_type()
-            if r.status != 200 or kind not in kinds:
-                return None
-            data = r.read(most + 1)
-    except Exception:
+        piece = read(min(65536, most + 1 - size))
+        if not piece:
+            return b"".join(got)
+        got.append(piece)
+        size += len(piece)
+        if size > most:
+            return None
+
+
+def site_get(wolt, path, kinds, most, until):
+    """One file of one wolt's own site, from the host's lodge: (its bytes, its type), or None. The lodge's own answer or
+    none (a plain request to the lodge itself: no redirect is followed, no proxy used), of a type asked for, no bigger
+    than allowed, and all of it here before `until` (a time.monotonic() moment).
+
+    The deadline is the whole exchange's, headers and body: the request runs on a thread of its own and whatever it
+    is waiting on when the time is up is cut off. A sender that keeps a trickle going, in its headers or inside one
+    long read, holds the room no longer than one that says nothing."""
+    to = urllib.parse.urlsplit(LODGE_API)
+    if until - time.monotonic() <= 0 or to.scheme not in ("http", "https") or not to.hostname:
         return None
-    return (data, kind) if len(data) <= most else None
+    make = http.client.HTTPSConnection if to.scheme == "https" else http.client.HTTPConnection
+    conn, box = make(to.hostname, to.port, timeout=max(0.05, min(4, until - time.monotonic()))), {}
+
+    def ask():
+        try:
+            conn.request("GET", f"{to.path.rstrip('/')}/wolt/{wolt}/site/{path}", headers={"Accept-Encoding": "identity"})
+            r = conn.getresponse()
+            kind = r.headers.get_content_type()
+            if r.status == 200 and kind in kinds:
+                data = read_until(r.read1, most, until)
+                if data is not None:
+                    box["got"] = (data, kind)
+        except Exception:
+            pass
+
+    t = threading.Thread(target=ask, daemon=True)
+    t.start()
+    t.join(max(0, until - time.monotonic()))
+    late = t.is_alive()
+    try:  # done, or out of time: either way the line is closed, which also ends a read still waiting on it
+        if late and conn.sock:
+            conn.sock.shutdown(socket.SHUT_RDWR)
+        conn.close()
+    except OSError:
+        pass
+    return None if late else box.get("got")
 
 
 def site_path(page, ref):
@@ -1207,7 +1246,7 @@ def site_path(page, ref):
     else: another address, another wolt's site, the lodge's own files, or a name that isn't plain. Worked out here,
     by this function alone; the lodge is never handed anything with ".." or a query in it."""
     ref = ref.strip()
-    if not ref or len(ref) > 300 or re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:|//|\\\\|#|\?", ref) or "\\" in ref or "%" in ref:
+    if not ref or len(ref) > 300 or re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:|//|#|\?", ref) or "\\" in ref or "%" in ref:
         return None
     ref = ref.split("#", 1)[0].split("?", 1)[0]
     if ref.startswith("/"):
@@ -1226,6 +1265,27 @@ def site_path(page, ref):
     return path if SITE_PAGE.fullmatch(path) else None
 
 
+class SiteTags(html.parser.HTMLParser):
+    """Where a page's real <link> and <img> elements are: (start, end, tag, attributes) for each, in order. A parser, so
+    what only looks like a tag (in a comment, in a script's or a style's text, inside a quoted attribute) is not one."""
+    def __init__(self, text):
+        super().__init__(convert_charrefs=True)
+        self.found, self.text, self.lines = [], text, [0]
+        for m in re.finditer("\n", text):
+            self.lines.append(m.end())
+        self.feed(text)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("link", "img"):
+            line, col = self.getpos()
+            at, raw = self.lines[line - 1] + col, self.get_starttag_text() or ""
+            if raw and self.text.startswith(raw, at):
+                self.found.append((at, at + len(raw), tag, dict((k, v or "") for k, v in reversed(attrs))))  # the first of a repeated attribute wins, as in a browser
+
+    handle_startendtag = handle_starttag
+
+
 def wolt_site(wolt, page=""):
     """A lodge phone: one page of a wolt's own site, as its HTML, or None. Read from the host's own lodge each time, as
     the board is, and drawn the same way by the phone: sealed, so what a wolt wrote there runs with no powers at all,
@@ -1236,53 +1296,70 @@ def wolt_site(wolt, page=""):
     the same site, are fetched here by the same rules and folded into the copy: a style sheet becomes a <style>, a
     picture's address becomes the picture itself. Anything kept elsewhere stays out, as it would in any sealed page;
     so does what a style sheet itself points to (its own url(...) pictures and fonts): those are left as written and
-    don't load. Pictures are png, jpeg, gif, webp or svg, and an svg stays a picture: it is only ever an <img>."""
+    don't load. Pictures are png, jpeg, gif, webp or svg, and an svg stays a picture: it is only ever an <img>.
+
+    The whole copy has one budget: so many files, so many bytes written out (every use of a file counts, as it is
+    written, not once as it was fetched), and so many seconds from the first request to the last byte. What doesn't
+    fit is left as the page wrote it. The page is read once, element by element, and only real elements are touched."""
     if not any(w["wolt"] == wolt for w in wolts()) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", wolt or ""):
         return None
     page = page or "index.html"
     if not SITE_PAGE.fullmatch(page) or not page.endswith(".html"):
         return None
-    got = site_get(wolt, page, {"text/html"}, PAGE_HTML)
+    until = time.monotonic() + SITE_TIME
+    got = site_get(wolt, page, {"text/html"}, PAGE_HTML, until)
     if not got:
         return None
-    html, left, room_left, had, until = got[0].decode("utf-8", "replace"), [SITE_FILES], [SITE_COPY - len(got[0])], {}, time.time() + SITE_TIME
+    text = got[0].decode("utf-8", "replace")
+    try:
+        tags = SiteTags(text).found
+    except Exception:  # a page the parser can't read is shown as it is, with nothing folded in
+        return text
+    files, room_left, had = SITE_FILES, SITE_COPY - len(text.encode()), {}
 
-    def own(ref, kinds):  # one of the page's own files, fetched once, while there is room for it
+    def own(ref, kinds):  # one of the page's own files, fetched once
+        nonlocal files
         path = site_path(page, ref)
         if not path:
             return None
         if path not in had:
-            if left[0] <= 0 or time.time() > until:  # out of files or out of time: the rest of the page goes without
+            if files <= 0:
                 return None
-            left[0] -= 1
-            had[path] = site_get(wolt, path, kinds, min(SITE_FILE, max(room_left[0], 0)))
-            if had[path]:
-                room_left[0] -= len(had[path][0])
+            files -= 1
+            had[path] = site_get(wolt, path, kinds, SITE_FILE, until)
         return had[path] if had[path] and had[path][1] in kinds else None
 
-    def attr(tag, name):  # an attribute's value, however it is quoted: ("…", '…' or bare), the unused ones None
-        m = re.search(rf"""\s{name}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""", tag, re.I)
-        return m.groups() if m else (None, None, None)
-
-    def sheet(m):
-        tag = m.group(0)
-        if "stylesheet" not in " ".join(x or "" for x in attr(tag, "rel")).lower():
-            return tag
-        f = own(next((x for x in attr(tag, "href") if x), ""), {"text/css"})
-        return "<style>" + f[0].decode("utf-8", "replace").replace("</", "<\\/") + "</style>" if f else ""  # a sheet can't close its own tag
-
-    def picture(m):
-        tag = m.group(0)
-        src = next((x for x in attr(tag, "src") if x), "")
-        f = own(src, set(SITE_KINDS) - {"text/css"}) if src and not src.startswith("data:") else None
-        if not f:
-            return tag
-        uri = f"data:{f[1]};base64," + base64.b64encode(f[0]).decode()
-        return re.sub(r"""(\ssrc\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s"'>]+)""", lambda k: k.group(1) + '"' + uri + '"', tag, count=1, flags=re.I)
-
-    html = re.sub(r"<link\b[^>]{0,2000}>", sheet, html, flags=re.I)
-    html = re.sub(r"<img\b[^>]{0,4000}>", picture, html, flags=re.I)
-    return html if len(html) <= SITE_COPY * 2 else None
+    out, at = [], 0
+    for start, end, tag, attrs in tags:
+        if start < at:
+            continue
+        new = None
+        if tag == "link" and "stylesheet" in attrs.get("rel", "").lower().split():
+            f = own(attrs.get("href", ""), {"text/css"})
+            if f:
+                media = attrs.get("media", "").strip()
+                head = "<style" + (f' media="{html.escape(media, quote=True)}"' if media else "") + ">"
+                css = had.setdefault(("css", id(f)), f[0].decode("utf-8", "replace").replace("</", "<\\/"))  # a sheet can't close its own tag
+                size = len(head) + len(css.encode()) + len("</style>")
+                new = (head, css, "</style>") if size - (end - start) <= room_left else None
+            if new is None:
+                new = ("",) if not f else None  # a sheet kept elsewhere is dropped (a sealed page couldn't load it); one that doesn't fit is left as written
+                size = 0
+        elif tag == "img" and attrs.get("src", "") and not attrs["src"].strip().lower().startswith("data:"):
+            f = own(attrs["src"], set(SITE_KINDS) - {"text/css"})
+            raw = text[start:end]
+            src = re.search(r"""\ssrc\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)""", raw, re.I)
+            if f and src:
+                size = len(f"data:{f[1]};base64,") + 4 * ((len(f[0]) + 2) // 3) + 2 + len(raw.encode()) - len(src.group(1).encode())
+                if size - len(raw.encode()) <= room_left:  # charged before the picture's text is made
+                    uri = had.setdefault(("uri", id(f)), f"data:{f[1]};base64," + base64.b64encode(f[0]).decode())
+                    new = (raw[:src.start(1)], '"', uri, '"', raw[src.end(1):])
+        if new is None:
+            continue
+        room_left -= size - len(text[start:end].encode())  # what this use adds to the copy, in bytes, already known to fit
+        out.append(text[at:start]); out.extend(new); at = end
+    out.append(text[at:])
+    return "".join(out)
 
 
 def log_status(wolt, got):

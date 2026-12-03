@@ -1,6 +1,6 @@
 """A lodge phone shows a page of a wolt's own site in its tray: fetched from the lodge by the room, drawn sealed by the
 phone. Against a stand-in lodge over real HTTP: what matters is what the room will and won't fetch."""
-import http.server, importlib, os, sys, tempfile, threading, unittest
+import http.server, importlib, os, sys, tempfile, threading, time, unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -11,6 +11,22 @@ class FakeLodge(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         FakeLodge.asked.append(self.path)
+        if self.path == "/wolt/softie/site/trickle.css":  # a body that never ends, a little at a time
+            self.send_response(200); self.send_header("Content-Type", "text/css"); self.end_headers()
+            try:
+                for _ in range(400):
+                    self.wfile.write(b"a{}"); self.wfile.flush(); time.sleep(0.05)
+            except OSError:
+                pass
+            return
+        if self.path == "/wolt/softie/site/slowhead.css":  # headers that never finish, a little at a time
+            try:
+                self.wfile.write(b"HTTP/1.1 200 OK\r\n"); self.wfile.flush()
+                for i in range(400):
+                    self.wfile.write(f"X-Wait-{i}: 1\r\n".encode()); self.wfile.flush(); time.sleep(0.05)
+            except OSError:
+                pass
+            return
         pages = {"/wolt/softie/site/index.html": ("text/html; charset=utf-8", b"<h1>front</h1>"),
                  "/wolt/softie/site/plans/a.html": ("text/html", b"<p>a plan</p>"),
                  "/wolt/softie/site/big.html": ("text/html", b"x" * 3_000_000),
@@ -28,6 +44,12 @@ class FakeLodge(http.server.BaseHTTPRequestHandler):
 <link rel="icon" href="art/face.png"><link rel="stylesheet" href="https://fonts.example/x.css">
 <img alt="me" src="art/face.png" class="pixel"><img src="art/face.png"><img src="data:image/png;base64,AAAA"><img src="https://elsewhere.example/a.png"><p>hi</p>"""),
                  "/wolt/softie/site/plans/deep.html": ("text/html", b"""<link rel=stylesheet href=../style.css><link rel="stylesheet" href="local.css"><img src="../art/face.png">"""),
+                 "/wolt/softie/site/many.html": ("text/html", b"<p>start</p>" + b'<img src="art/face.png">' * 60 + b"<p>end</p>"),
+                 "/wolt/softie/site/slow.html": ("text/html", b'<link rel="stylesheet" href="trickle.css"><link rel="stylesheet" href="slowhead.css"><link rel="stylesheet" href="style.css"><p>shown anyway</p>'),
+                 "/wolt/softie/site/tricky.css": ("text/css", b'/* <img src="art/face.png"> <link rel="stylesheet" href="plans/local.css"> */ b{color:blue}'),
+                 "/wolt/softie/site/looks.html": ("text/html", b"""<!-- <link rel="stylesheet" href="style.css"> --><script>var s = '<link rel="stylesheet" href="style.css"><img src="art/face.png">';</script>
+<style>/* <img src="art/face.png"> */</style><a title='<img src="art/face.png">'>x</a><link rel="stylesheet" media="print and (min-width: 10px)" href="plans/local.css">
+<link rel="stylesheet" href="tricky.css"><LINK REL="StyleSheet" HREF="plans/local.css"><img alt="a > b" src="art/face.png"><p>kept</p>"""),
                  "/wolt/softie/site/sneaky.html": ("text/html", b"""<link rel="stylesheet" href="../../stranger/site/secret.css"><link rel="stylesheet" href="/wolt/stranger/site/secret.css">
 <link rel="stylesheet" href="..%2f..%2fstranger/site/secret.css"><link rel="stylesheet" href="//evil.example/x.css"><link rel="stylesheet" href="notcss.css">
 <link rel="stylesheet" href="huge.css"><link rel="stylesheet" href="style.css?x=1#y"><img src="../../stranger/site/index.html"><img src="/static/x.png"><p>still here</p>""")}
@@ -128,6 +150,53 @@ class LodgeSite(unittest.TestCase):
         self.assertIn("<style>body{color:red}", html)  # a query or a fragment on a name is dropped, the file is still the site's own
         asked = [a for a in FakeLodge.asked if "stranger" in a or "static" in a or "evil" in a or "%" in a or ".." in a]
         self.assertEqual(asked, [])
+
+    def test_only_real_elements_are_touched(self):
+        html = self.r.wolt_site("softie", "looks.html")
+        self.assertIn('<!-- <link rel="stylesheet" href="style.css"> -->', html)  # a comment stays a comment
+        self.assertIn("""var s = '<link rel="stylesheet" href="style.css"><img src="art/face.png">';""", html)  # a script's words stay its words
+        self.assertIn('<style>/* <img src="art/face.png"> */</style>', html)
+        self.assertIn("""<a title='<img src="art/face.png">'>x</a>""", html)
+        self.assertNotIn("body{color:red}", html)  # style.css was only ever named in a comment and a string
+        self.assertIn('<style media="print and (min-width: 10px)">p{margin:0}</style>', html)  # the sheet's condition goes with it
+        self.assertEqual(html.count("p{margin:0}"), 2)  # and a tag in capitals is a tag
+        self.assertIn('/* <img src="art/face.png"> <link rel="stylesheet" href="plans/local.css"> */ b{color:blue}', html)  # what a sheet says is never read as the page's tags
+        self.assertEqual(html.count("data:image/png;base64,"), 1)
+        self.assertIn('alt="a > b"', html)
+        self.assertIn("<p>kept</p>", html)
+
+    def test_the_whole_copy_has_one_limit_and_every_use_counts(self):
+        whole = self.r.wolt_site("softie", "many.html")
+        self.assertEqual(whole.count("data:image/png;base64,"), 60)  # there is room: every use is folded in
+        plain = len(b"<p>start</p>" + b'<img src="art/face.png">' * 60 + b"<p>end</p>")
+        self.r.SITE_COPY = plain + 300  # room for a few more bytes than the page itself
+        tight = self.r.wolt_site("softie", "many.html")
+        self.assertLessEqual(len(tight.encode()), self.r.SITE_COPY)
+        self.assertGreater(tight.count("data:image/png;base64,"), 0)
+        self.assertLess(tight.count("data:image/png;base64,"), 60)
+        self.assertEqual(tight.count("<img "), 60)  # what didn't fit is left as the page wrote it
+        self.assertTrue(tight.startswith("<p>start</p>") and tight.endswith("<p>end</p>"))
+        self.assertEqual(FakeLodge.asked.count("/wolt/softie/site/art/face.png"), 2)  # once per look, however many uses
+
+    def test_the_whole_page_has_one_deadline_headers_and_slow_bodies_included(self):
+        self.r.SITE_TIME = 1.5
+        began = time.monotonic()
+        html = self.r.wolt_site("softie", "slow.html")
+        took = time.monotonic() - began
+        self.assertLess(took, 3.0, took)  # two senders that never finish, and the room is back on time
+        self.assertIn("<p>shown anyway</p>", html)
+        self.assertNotIn("a{}a{}", html)  # nothing half-read is folded in
+
+    def test_reading_stops_at_the_deadline_and_at_the_size(self):
+        now = [0.0]
+        def drip(n):
+            now[0] += 1.0
+            return b"x" * 10
+        self.assertIsNone(self.r.read_until(drip, 10_000, until=5.0, clock=lambda: now[0]))  # still coming when the time is up
+        self.assertEqual(now[0], 6.0)  # and it stopped asking then
+        pieces = [b"ab", b"cd", b""]
+        self.assertEqual(self.r.read_until(lambda n: pieces.pop(0), 100, until=1.0, clock=lambda: 0.0), b"abcd")
+        self.assertIsNone(self.r.read_until(lambda n: b"x" * n, 100, until=1.0, clock=lambda: 0.0))  # more than allowed
 
     def test_where_a_file_is_is_worked_out_here(self):
         at = self.r.site_path
