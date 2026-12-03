@@ -1,6 +1,6 @@
 // A lodge phone on a wide screen: the lodge's dark rail down the left, and a home to land on when no chat is open.
 // The same panes as on a phone (chats, a chat, a board or page), only more of them side by side.
-import { Home as HomeIcon, Hammer, Menu as MenuIcon, MessageCircle, PanelLeftClose, PawPrint, Search, SquarePen, X } from "lucide-react";
+import { Home as HomeIcon, Hammer, Menu as MenuIcon, ExternalLink, MessageCircle, PanelLeftClose, PawPrint, RotateCw, Search, SquarePen, X } from "lucide-react";
 import { woltColor, woltFace, type Ctx } from "./Message";
 import { mood } from "./WoltStrip";
 import { threadTitle } from "./Threads";
@@ -117,6 +117,35 @@ export function ChatTabs({ tabs, current, state, ctx, onOpen, onClose }: { tabs:
         <button type="button" aria-label="Close this tab" title="Close tab" onClick={(e) => { e.stopPropagation(); onClose(c.id); }}
           className={`flex-none w-5 h-5 grid place-items-center rounded-md border-0 bg-transparent text-dim cursor-pointer hover:bg-[#18100a14] hover:text-ink ${on ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}><X size={13} /></button>
       </div>; })}
+  </div>;
+}
+
+// What sits beside a chat on a wide screen: a strip of tabs (the wolt's site, its board, a page it sent), and the one picked under it.
+export type ViewTab = "site" | "board" | "page";
+export function ViewTabs({ tabs, at, wolt, onPick, onClose }: { tabs: ViewTab[]; at: ViewTab; wolt: string; onPick: (t: ViewTab) => void; onClose: () => void }) {
+  const label: Record<ViewTab, string> = { site: "Site", board: "Board", page: "Page" };
+  return <div role="tablist" aria-label={wolt ? `${wolt}: what it shows you` : "Beside the chat"} className="flex-none flex items-center gap-1 h-9 pl-2 pr-1 bg-[#d9d0c0] border-b border-[#c4b89e]">
+    {wolt && <img src={woltFace(wolt)} alt="" className="pixel flex-none w-[18px] h-[18px] mr-1" />}
+    {tabs.map((t) => <button key={t} type="button" role="tab" aria-selected={t === at} onClick={() => onPick(t)}
+      className={`h-7 px-2.5 rounded-md border-0 font-mono text-[12px] cursor-pointer transition-colors ${t === at ? "bg-paper text-ink font-semibold shadow-[0_1px_2px_#18100a1f]" : "bg-transparent text-[#5c4d3c] hover:bg-[#f5f1e866]"}`}>{label[t]}</button>)}
+    <button type="button" aria-label="Close this pane" title="Close" onClick={onClose} className="ml-auto w-7 h-7 grid place-items-center rounded-md border-0 bg-transparent text-dim cursor-pointer hover:bg-[#18100a14] hover:text-ink"><X size={15} /></button>
+  </div>;
+}
+
+// A wolt's site, live from the lodge's own address: the same page you would open in a tab, reloading as the wolt edits it.
+// It can run its scripts and keep its login, and it can't take the phone's page anywhere else.
+export function SitePane({ base, wolt }: { base: string; wolt: string }) {
+  const [n, setN] = useState(0);
+  const url = `${base}/wolt/${encodeURIComponent(wolt)}/site/`;
+  return <div className="absolute inset-0 flex flex-col bg-paper">
+    <div className="flex-none flex items-center gap-1 h-9 pl-3 pr-1 border-b border-line bg-panel">
+      <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-dim" title={url}>{url.replace(/^https:\/\//, "")}</span>
+      <button type="button" aria-label="Reload the site" title="Reload" onClick={() => setN(n + 1)} className="w-7 h-7 grid place-items-center rounded-md border-0 bg-transparent text-dim cursor-pointer hover:bg-[#18100a14] hover:text-ink"><RotateCw size={14} /></button>
+      <a href={url} target="_blank" rel="noopener noreferrer" aria-label="Open the site in a new tab" title="Open in a new tab" className="w-7 h-7 grid place-items-center rounded-md text-dim hover:bg-[#18100a14] hover:text-ink"><ExternalLink size={14} /></a>
+    </div>
+    <iframe key={n} src={url} title={`${wolt}'s site`} sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads" referrerPolicy="no-referrer"
+      className="flex-1 min-h-0 w-full border-0 bg-white" />
+    <div className="flex-none px-3 py-1 border-t border-line bg-panel font-mono text-[10.5px] text-dim">Empty? Open it in a new tab once, to sign in to your lodge there.</div>
   </div>;
 }
 
