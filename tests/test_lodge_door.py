@@ -178,6 +178,34 @@ class LodgeDoor(unittest.TestCase):
         self.assertEqual(self.ask("/api/state", cookie=cookie)[0], 403)  # but a login from before the restart opens nothing: whoever held the port meanwhile gained nothing
         self.assertEqual(self.ask("/api/state", cookie=self.login())[0], 200)
 
+    def test_when_the_doors_port_is_taken_the_door_moves_under_a_new_name(self):
+        """Someone else holds the old port when the room comes back: a browser's old address must never get a live login."""
+        before = dict(self.door)
+        self.stop()
+        squatter = socket.socket(); squatter.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        squatter.bind(("127.0.0.1", before["port"])); squatter.listen(1)
+        self.addCleanup(squatter.close)
+        self.proc = subprocess.Popen([sys.executable, ROOM, "serve", "--port", str(self.port)], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        for _ in range(200):
+            try:
+                now = json.loads((self.data / "door.json").read_text())
+                if now["port"] != before["port"]:
+                    socket.create_connection(("127.0.0.1", now["port"]), timeout=0.2).close()
+                    break
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.1)
+        else:
+            self.fail("the door didn't move")
+        self.assertNotEqual(now["host"], before["host"])
+        self.assertRegex(now["host"], r"^lp-[0-9a-f]{20}\.localhost$")
+        self.door, self.home = now, f"{now['host']}:{now['port']}"
+        cookie = self.login()  # a fresh login, at the new address
+        self.assertEqual(self.ask("/api/state", cookie=cookie)[0], 200)
+        # under the retired name nothing is at home, on the new port or the old: a browser keeps a cookie for one name, so the new login never goes to the old one
+        self.assertEqual(self.ask("/api/state", cookie=cookie, host=f"{before['host']}:{now['port']}")[0], 403)
+        self.assertEqual(self.ask("/?k=" + self.room("door-code", ME), host=f"{before['host']}:{now['port']}")[0], 403)
+
     def test_a_login_ends_when_its_time_is_up_whatever_the_browser_holds(self):
         import sqlite3
         cookie = self.login()

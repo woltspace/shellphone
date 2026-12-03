@@ -1145,7 +1145,11 @@ def door_listen():
     try:
         server = http.server.ThreadingHTTPServer(("127.0.0.1", d["port"]), Handler)
     except OSError:
+        # The door's old port is someone else's now, and a browser still has the old address. A cookie goes to every
+        # port of its name, so under the old name a new login would also be handed to whatever answers at the old
+        # port. The door moves under a new name as well: the old address never holds a live login again.
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        d["host"] = f"lp-{secrets.token_hex(10)}.localhost"
     server.local_door, server.daemon_threads = True, True
     d["port"] = server.server_address[1]
     DATA.mkdir(parents=True, exist_ok=True)
