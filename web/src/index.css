@@ -72,3 +72,17 @@ body { position: fixed; inset: 0; -webkit-tap-highlight-color: transparent; touc
 
 @keyframes pop { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
 @keyframes whirl { 0% { transform: translateY(-60px) rotate(0) scale(.4); opacity: 0; } 18% { transform: translateY(0) rotate(240deg) scale(1.15); opacity: 1; } 100% { transform: translateY(0) rotate(1440deg) scale(1); } }
+
+/* A chat docked on a wide screen: what's said keeps a readable width in the middle, while the scrolling still spans the pane. */
+.column [data-feed] > div { padding-inline: max(0px, calc((100% - 860px) / 2)); }
+.column [data-composer] { padding-inline: max(10px, calc((100% - 860px) / 2)); }
+/* The lodge's own look, for a lodge phone's home on a wide screen. */
+.lodge-title { font-family: "Preahvihear", var(--font-sans); font-weight: 400; letter-spacing: -.01em; }
+.lodge-land { position: absolute; left: 0; right: 0; bottom: 0; height: 210px; pointer-events: none; background:
+  linear-gradient(#2f79b5, #235f93) bottom / 100% 34px no-repeat,
+  linear-gradient(#5a3a22, #5a3a22) left 0 bottom 34px / 100% 8px no-repeat,
+  linear-gradient(#4f9a3f, #3f8433) left 0 bottom 42px / 100% 12px no-repeat,
+  radial-gradient(ellipse 240px 96px at 22% 100%, #3d6b34 99%, transparent 100%) left 0 bottom 50px / 100% 120px no-repeat,
+  radial-gradient(ellipse 300px 110px at 62% 100%, #467a3b 99%, transparent 100%) left 0 bottom 50px / 100% 120px no-repeat,
+  radial-gradient(ellipse 420px 150px at 40% 100%, #8fa9bd 99%, transparent 100%) left 0 bottom 50px / 100% 160px no-repeat,
+  radial-gradient(ellipse 380px 130px at 88% 100%, #8fa9bd 99%, transparent 100%) left 0 bottom 50px / 100% 160px no-repeat; }
