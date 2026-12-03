@@ -2,6 +2,7 @@
 // Opened, it runs in a sealed frame: its own empty origin, no storage, no way out to the internet (pages.js puts the
 // policy first in it). It reaches the room through one door only: it hands the app changes to its board, and the app
 // hands it back the changes the room confirmed, in order, each stamped by the room with who made it.
+import { SealedFrame } from "./Sealed";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ExternalLink, FileCode2, X } from "lucide-react";
 import type { Msg, PageRef } from "./room";
@@ -122,7 +123,7 @@ export function PageViewer({ id, mark, ctx, close, tab, docked }: { id: string; 
         {!tab && <button type="button" aria-label="Close the page" onClick={close} className="grid h-10 w-10 flex-none place-items-center border-0 bg-transparent text-dim cursor-pointer"><X size={22} /></button>}
       </div>
     </div>
-    {page ? <iframe ref={frame} key={page.v} title={page.title} srcDoc={page.html} sandbox="allow-scripts" referrerPolicy="no-referrer" allow=""
+    {page ? <SealedFrame ref={frame} key={page.v} title={page.title || "Page"} html={page.html}
       className="m-2.5 min-h-0 flex-1 rounded-xl border border-line bg-white" />
       : <div className="flex-1 grid place-items-center font-mono text-sm text-dim">{trouble === "missing" ? "The room doesn't have this page anymore." : trouble ? "Can't reach the room, trying again…" : "…"}</div>}
     {page && trouble === "unreachable" && <div className="flex-none text-center font-mono text-[11px] text-acc">Can't reach the room, trying again…</div>}
@@ -188,7 +189,7 @@ export function PageInline({ m, ctx }: { m: Msg; ctx: Ctx }) {
   if (talky) return <PageTile m={m} ctx={ctx} />;
   return <div ref={box} className="mt-1.5 mb-0.5 w-full">
     <div className="relative w-full overflow-hidden rounded-xl border border-line bg-white shadow-[0_2px_10px_#18100a1f] aspect-[4/5] sm:aspect-video">
-      {html && near && !still ? <iframe ref={frame} title={p.title} srcDoc={html} sandbox="allow-scripts" referrerPolicy="no-referrer" allow=""
+      {html && near && !still ? <SealedFrame ref={frame} title={p.title} html={html}
         className="absolute inset-0 h-full w-full border-0" />
         : failed ? <div className="absolute inset-0 grid place-items-center font-mono text-xs text-dim">couldn't load this page here: ⤢ to open it</div>
         : <div className={`absolute inset-0 grid place-items-center font-mono text-xs text-dim ${near ? "animate-pulse" : ""}`}>{near ? "drawing…" : p.title}</div>}

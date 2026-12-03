@@ -19,10 +19,11 @@ import { AddAgentSheet } from "./AddAgent";
 import { ThreadWho } from "./ThreadWho";
 import { NewChatSheet, ToSheet } from "./NewChat";
 import { Home, chatsByWolt } from "./Home";
-import { ChatTabs, DeskList, LodgeHome, Rail, SiteView, TrayRail, TrayTabs, WoltsPage, deskOrder, type Spot } from "./Lodge";
+import { ChatTabs, DeskList, LodgeHome, Rail, SiteView, TrayRail, TrayTabs, TrustedSite, WoltsPage, deskOrder, type Spot } from "./Lodge";
 import { StatusBoard, StatusLine, WoltBoard, type Event as StatusEvent } from "./Status";
 import { InboxSheet, ThreadFooter, chatRows, threadColor, threadTitle, threadWallpaper, ThreadHat, nameChats, named, useChatsHome, unread, rootFresh, useSeen } from "./Threads";
 import { Menu } from "./Menu";
+import { wrapper } from "./Sealed";
 import { PageViewer } from "./Page";
 import { roomPages } from "./roomPages";
 import { ShareButton } from "./Share";
@@ -1190,7 +1191,7 @@ export function App() {
       {!beside && lodgeDesk && broad && !!thread && <TrayRail wolt={trayWolt} onOpen={openTray} />}
       {beside && <div className="flex-none w-[clamp(420px,42%,720px)] h-full border-l border-[#b3a68c] flex flex-col bg-paper">
         <TrayTabs items={[...(trayWolt ? [{ key: "site", label: "Site" }] : []), ...trayItems]} at={trayAt} wolt={trayWolt} site={!!trayWolt} onPick={pickTray} onMin={closeTray} onDrop={dropTray} />
-        <div className="flex-1 min-h-0 relative overflow-hidden [transform:translateZ(0)] [&_[aria-label='Close_the_page']]:hidden [&_[aria-label='Close_the_board']]:hidden">{trayAt === "site" ? <SiteView key={trayWolt} wolt={trayWolt} full={traySite || undefined} /> : <>{boardView}{pageView(true)}</>}
+        <div className="flex-1 min-h-0 relative overflow-hidden [transform:translateZ(0)] [&_[aria-label='Close_the_page']]:hidden [&_[aria-label='Close_the_board']]:hidden">{trayAt === "site" ? (state.lodge_url && wrapper.on ? <TrustedSite key={trayWolt} base={state.lodge_url} wolt={trayWolt} /> : <SiteView key={trayWolt} wolt={trayWolt} full={traySite || undefined} />) : <>{boardView}{pageView(true)}</>}
           {!paging && !boardOn && trayAt !== "site" && <div className="absolute inset-0 grid place-items-center px-8 text-center"><div><div className="font-mono font-semibold text-acc">Nothing here yet</div>
             <div className="mt-1 text-[13px] text-dim">What {trayWolt || "this wolt"} shows you lands here: its board, and any page it sends in this chat.</div></div></div>}</div></div>}
       </div> : <>

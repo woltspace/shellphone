@@ -1,6 +1,6 @@
 // A lodge phone on a wide screen: the lodge's dark rail down the left, and a home to land on when no chat is open.
 // The same panes as on a phone (chats, a chat, a board or page), only more of them side by side.
-import { ExternalLink, Home as HomeIcon, Hammer, Menu as MenuIcon, List, MessageCircle, PanelLeftClose, PanelRightClose, PanelRightOpen, PawPrint, Search, SquarePen, X } from "lucide-react";
+import { ExternalLink, RotateCw, Home as HomeIcon, Hammer, Menu as MenuIcon, List, MessageCircle, PanelLeftClose, PanelRightClose, PanelRightOpen, PawPrint, Search, SquarePen, X } from "lucide-react";
 import { woltColor, woltFace, type Ctx } from "./Message";
 import { mood } from "./WoltStrip";
 import { threadTitle } from "./Threads";
@@ -12,6 +12,7 @@ import { QUOTES } from "./lodgeArt";
 import { useEffect, useRef, useState } from "react";
 import { goOf, linkOf, sealedSite } from "./pages";
 import { LinkAsk } from "./Page";
+import { SealedFrame } from "./Sealed";
 
 export type Spot = "home" | "messages" | "wolts";
 
@@ -165,6 +166,24 @@ export function TrayRail({ wolt, onOpen }: { wolt: string; onOpen: () => void })
   </div>;
 }
 
+// A wolt's site in the tray, as it is: the real pages, live from the host's own lodge, with their styles, scripts and
+// anything else they load, reloading as the wolt edits them. Trusted, as the lodge itself shows a wolt's site: what
+// runs there runs as the host does on their lodge. It keeps its own login there and can't take this page anywhere.
+export function TrustedSite({ base, wolt }: { base: string; wolt: string }) {
+  const [n, setN] = useState(0);
+  const url = `${base}/wolt/${encodeURIComponent(wolt)}/site/`;
+  const b = "flex-none h-7 px-2 inline-flex items-center gap-1 rounded-md border-0 bg-transparent font-mono text-[11.5px] text-dim cursor-pointer no-underline hover:bg-[#18100a14] hover:text-ink";
+  return <div className="absolute inset-0 flex flex-col bg-paper">
+    <div className="flex-none flex items-center gap-1 h-9 pl-3 pr-1.5 border-b border-line bg-panel">
+      <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-dim">{wolt}'s site · live from your lodge</span>
+      <button type="button" onClick={() => setN(n + 1)} className={b} title="Back to the site's front page, loaded again"><RotateCw size={13} />reload</button>
+      <a href={url} target="_blank" rel="noopener noreferrer" className={b} title="In a tab of its own"><ExternalLink size={13} />new tab</a>
+    </div>
+    <iframe key={n} src={url} title={`${wolt}'s site`} sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads" referrerPolicy="no-referrer" className="min-h-0 flex-1 w-full border-0 bg-white" />
+    <div className="flex-none px-4 py-1.5 border-t border-line text-center font-mono text-[10.5px] text-dim">Your own wolt's site, shown as your lodge shows it. Blank? Open it in a new tab once, to sign in to your lodge there.</div>
+  </div>;
+}
+
 // A wolt's site in the tray: one page of it at a time, fetched by the phone's server from the lodge and drawn sealed, like
 // its board. It keeps itself fresh while it is on screen, a link to another page of the same site opens that page here,
 // and the whole site, with everything a sealed page can't load, is one tap away in a tab of its own.
@@ -204,7 +223,7 @@ export function SiteView({ wolt, full }: { wolt: string; full?: string }) {
       <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-dim">{wolt}'s site{page !== "index.html" ? ` · ${page}` : ""}</span>
       {full && <a href={full + (page === "index.html" ? "" : page)} target="_blank" rel="noopener noreferrer" className={b} title="The whole site, in a tab of its own"><ExternalLink size={13} />full site</a>}
     </div>
-    {html !== null ? <iframe ref={frame} title={`${wolt}'s site`} srcDoc={html} sandbox="allow-scripts" referrerPolicy="no-referrer" allow="" className="min-h-0 flex-1 border-0 bg-white" />
+    {html !== null ? <SealedFrame ref={frame} title={`${wolt}'s site`} html={html} className="min-h-0 flex-1 border-0 bg-white" />
       : <div className="flex-1 grid place-items-center px-8 text-center font-mono text-sm text-dim">{gone ? (page === "index.html" ? `${wolt} has no site page to show here yet.` : "That page isn't there.") : "…"}</div>}
     <div className="flex-none px-4 py-1.5 border-t border-line text-center font-mono text-[10.5px] text-dim">🔒 Sealed copy, with the site's own styles and pictures. Scripts in other files, fonts and anything from another address don't load here.</div>
     {ask && <LinkAsk url={ask} close={() => setAsk("")} />}
