@@ -3,6 +3,7 @@
 import { Home as HomeIcon, Hammer, Menu as MenuIcon, MessageCircle, PanelLeftClose, PawPrint, Search, SquarePen, X } from "lucide-react";
 import { woltColor, woltFace, type Ctx } from "./Message";
 import { mood } from "./WoltStrip";
+import { named } from "./Threads";
 import type { ReactNode } from "react";
 import type { State } from "./room";
 import { preview, type Chat } from "./Home";
@@ -29,6 +30,9 @@ export function Rail({ at, waiting, onHome, onMessages, onWolts, onApps, onMenu 
 const ago = (t: number) => { const d = Date.now() / 1000 - t;
   return d < 60 ? "now" : d < 3600 ? `${Math.floor(d / 60)}m` : d < 86400 ? `${Math.floor(d / 3600)}h` : new Date(t * 1000).toLocaleDateString(undefined, { weekday: "short" }); };
 const waits = (c: Chat) => c.fresh && c.last.kind === "wolt";
+// the name a chat was given (when it was started, or since), if it has one
+const titled = (c: Chat) => named[c.root.id] || c.root.title || "";
+const who = (c: Chat) => c.group ? c.group.join(", ") : c.wolt;
 
 // The order of the chats on a wide screen, and so of Alt+1…9: what waits on you first, then the rest, each newest first.
 export const deskOrder = (chats: Chat[]) => [...chats.filter(waits), ...chats.filter((c) => !waits(c))];
@@ -44,10 +48,17 @@ export function DeskList({ state, ctx, chats, current, onCollapse, onOpen, onNew
   }, []);
   const list = deskOrder(chats), find = q.trim().toLowerCase();
   const name = (c: Chat) => c.group ? c.group.join(", ") : c.wolt;
-  const shown = find ? list.filter((c) => name(c).toLowerCase().includes(find) || preview(c.last).toLowerCase().includes(find)) : list;
+  const shown = find ? list.filter((c) => name(c).toLowerCase().includes(find) || titled(c).toLowerCase().includes(find) || preview(c.last).toLowerCase().includes(find)) : list;
   const strangers = find ? state.members.wolts.filter((w) => !w.paused && w.wolt.toLowerCase().includes(find) && !chats.some((c) => c.wolt === w.wolt)) : [];
   return <aside aria-label="Messages" className="flex-none w-[320px] h-full flex flex-col border-r border-line bg-paper">
-    <div className="flex-none flex items-center gap-2 px-3 py-2.5 border-b border-line">
+    <div className="flex-none px-3 pt-2.5 pb-2.5 border-b border-line">
+      <div className="flex items-center gap-1.5 mb-2">
+        <h2 className="flex-1 m-0 pl-0.5 font-mono font-semibold text-[15px] text-ink">Messages</h2>
+      <button type="button" aria-label="New chat" title="New chat" onClick={onNew} className="flex-none w-8 h-8 grid place-items-center rounded-[10px] border border-line bg-panel text-ink cursor-pointer hover:border-acc hover:text-acc transition-colors"><SquarePen size={17} /></button>
+      {onCollapse && <button type="button" aria-label="Collapse the list" title="Collapse the list" onClick={onCollapse}
+        className="flex-none w-8 h-8 grid place-items-center rounded-[10px] border border-line bg-panel text-dim cursor-pointer hover:border-acc hover:text-acc transition-colors"><PanelLeftClose size={17} /></button>}
+      </div>
+      <div className="flex">
       <label className="flex-1 min-w-0 flex items-center gap-2 h-9 px-2.5 rounded-[10px] bg-panel border border-line focus-within:border-acc">
         <Search size={15} className="text-dim flex-none" />
         <input data-chat-search value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search"
@@ -56,9 +67,7 @@ export function DeskList({ state, ctx, chats, current, onCollapse, onOpen, onNew
         {q ? <button type="button" aria-label="Clear" onClick={() => setQ("")} className="border-0 bg-transparent p-0 text-dim cursor-pointer"><X size={15} /></button>
           : <kbd className="flex-none font-mono text-[10px] text-dim border border-line rounded px-1">⌘K</kbd>}
       </label>
-      <button type="button" aria-label="New chat" title="New chat" onClick={onNew} className="flex-none w-9 h-9 grid place-items-center rounded-[10px] border border-line bg-panel text-ink cursor-pointer hover:border-acc hover:text-acc transition-colors"><SquarePen size={17} /></button>
-      {onCollapse && <button type="button" aria-label="Collapse the list" title="Collapse the list" onClick={onCollapse}
-        className="flex-none w-9 h-9 grid place-items-center rounded-[10px] border border-line bg-panel text-dim cursor-pointer hover:border-acc hover:text-acc transition-colors"><PanelLeftClose size={17} /></button>}
+      </div>
     </div>
     <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain py-1">
       {shown.map((c) => { const n = list.indexOf(c) + 1, busy = !c.group && !!state.working?.[c.wolt], wait = waits(c);
@@ -71,7 +80,8 @@ export function DeskList({ state, ctx, chats, current, onCollapse, onOpen, onNew
           </span>
           <span className="flex-1 min-w-0">
             <span className="flex items-baseline gap-2">
-              <b className={`min-w-0 truncate font-mono text-[13px] ${c.fresh ? "" : "font-semibold"}`} style={c.group ? undefined : { color: woltColor(c.wolt, ctx.wolts) }}>{name(c)}</b>
+              <b className={`flex-none max-w-[60%] truncate font-mono text-[13px] ${c.fresh ? "" : "font-semibold"}`} style={c.group ? undefined : { color: woltColor(c.wolt, ctx.wolts) }}>{c.group && titled(c) ? titled(c) : name(c)}</b>
+              {titled(c) && <span className="min-w-0 truncate text-[12px] text-dim">{c.group ? who(c) : titled(c)}</span>}
               <small className="ml-auto flex-none font-mono text-[10.5px] text-dim">{alt && n <= 9 ? <kbd className="px-1 rounded border border-acc text-acc">{n}</kbd> : ago(c.last.at)}</small></span>
             <span className={`block truncate text-[12.5px] leading-snug ${c.fresh ? "text-ink font-medium" : "text-dim"}`}>
               {c.last.kind === "human" ? "You: " : c.group && c.last.kind === "wolt" ? c.last.wolt + ": " : ""}{preview(c.last).slice(0, 160)}</span>
@@ -98,7 +108,7 @@ export function ChatTabs({ tabs, current, state, ctx, onOpen, onClose }: { tabs:
           : `hover:bg-[#f5f1e866] rounded-t-[8px] ${i > 0 && !afterOn ? "before:absolute before:left-0 before:top-2 before:bottom-2 before:w-px before:bg-[#18100a26]" : ""}`}`}>
         <span className="relative flex-none w-[18px] h-[18px]"><img src={woltFace(c.group ? c.group[0] : c.wolt)} alt="" className={`pixel w-[18px] h-[18px] ${on ? "" : "opacity-80"}`} />
           {(busy || wait) && <i className={`absolute -right-1 -bottom-1 w-2 h-2 rounded-full ring-2 ${on ? "ring-paper" : "ring-[#d9d0c0]"} ${wait ? "bg-[#d99a1e]" : "bg-[#2f9e5b]"}`} />}</span>
-        <span className={`min-w-0 flex-1 truncate font-mono text-[12px] ${on ? "font-semibold" : c.fresh ? "font-semibold text-ink" : "text-[#5c4d3c]"}`} style={on && !c.group ? { color: woltColor(c.wolt, ctx.wolts) } : undefined}>{c.group ? c.group.join(", ") : c.wolt}</span>
+        <span className={`min-w-0 flex-1 truncate font-mono text-[12px] ${on ? "font-semibold" : c.fresh ? "font-semibold text-ink" : "text-[#5c4d3c]"}`} style={on && !c.group ? { color: woltColor(c.wolt, ctx.wolts) } : undefined}>{c.group ? titled(c) || who(c) : c.wolt}{!c.group && titled(c) && <span className="font-normal text-dim"> · {titled(c)}</span>}</span>
         <button type="button" aria-label="Close this tab" title="Close tab" onClick={(e) => { e.stopPropagation(); onClose(c.id); }}
           className={`flex-none w-5 h-5 grid place-items-center rounded-md border-0 bg-transparent text-dim cursor-pointer hover:bg-[#18100a14] hover:text-ink ${on ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}><X size={13} /></button>
       </div>; })}
