@@ -206,7 +206,7 @@ export function SiteView({ wolt, full }: { wolt: string; full?: string }) {
     </div>
     {html !== null ? <iframe ref={frame} title={`${wolt}'s site`} srcDoc={html} sandbox="allow-scripts" referrerPolicy="no-referrer" allow="" className="min-h-0 flex-1 border-0 bg-white" />
       : <div className="flex-1 grid place-items-center px-8 text-center font-mono text-sm text-dim">{gone ? (page === "index.html" ? `${wolt} has no site page to show here yet.` : "That page isn't there.") : "…"}</div>}
-    <div className="flex-none px-4 py-1.5 border-t border-line text-center font-mono text-[10.5px] text-dim">🔒 Sealed copy: it shows what the page itself holds. Pictures, styles and scripts kept in other files don't load here.</div>
+    <div className="flex-none px-4 py-1.5 border-t border-line text-center font-mono text-[10.5px] text-dim">🔒 Sealed copy, with the site's own styles and pictures. Scripts in other files, fonts and anything from another address don't load here.</div>
     {ask && <LinkAsk url={ask} close={() => setAsk("")} />}
   </div>;
 }

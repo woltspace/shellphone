@@ -1181,29 +1181,108 @@ def wolt_board(wolt):
 SITE_PAGE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}){0,5}")  # plain names, a few folders deep: no "..", no leading dot or slash, nothing a URL treats specially
 
 
+SITE_FILES, SITE_FILE, SITE_COPY, SITE_TIME = 24, 400_000, 2_500_000, 8  # of one page: how many of its own files are folded in, how big each may be, the whole copy, and the seconds all of it may take
+SITE_KINDS = {"text/css": None, "image/png": "image/png", "image/jpeg": "image/jpeg", "image/gif": "image/gif", "image/webp": "image/webp", "image/svg+xml": "image/svg+xml"}
+
+
+def site_get(wolt, path, kinds, most):
+    """One file of one wolt's own site, from the host's lodge: (its bytes, its type), or None. The lodge's own answer or
+    none (no redirect is followed, no proxy used), of a type asked for, and no bigger than allowed."""
+    class Stay(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **kw):
+            return None
+    try:
+        with urllib.request.build_opener(Stay, urllib.request.ProxyHandler({})).open(LODGE_API + f"/wolt/{wolt}/site/{path}", timeout=4) as r:
+            kind = r.headers.get_content_type()
+            if r.status != 200 or kind not in kinds:
+                return None
+            data = r.read(most + 1)
+    except Exception:
+        return None
+    return (data, kind) if len(data) <= most else None
+
+
+def site_path(page, ref):
+    """Where a page's own file is on the same site, as a plain path from the site's root, or None when it is anywhere
+    else: another address, another wolt's site, the lodge's own files, or a name that isn't plain. Worked out here,
+    by this function alone; the lodge is never handed anything with ".." or a query in it."""
+    ref = ref.strip()
+    if not ref or len(ref) > 300 or re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:|//|\\\\|#|\?", ref) or "\\" in ref or "%" in ref:
+        return None
+    ref = ref.split("#", 1)[0].split("?", 1)[0]
+    if ref.startswith("/"):
+        return None  # the site's own files are named from the page, never from the lodge's root
+    parts = page.split("/")[:-1]
+    for part in ref.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not parts:
+                return None  # above the site's root
+            parts.pop()
+        else:
+            parts.append(part)
+    path = "/".join(parts)
+    return path if SITE_PAGE.fullmatch(path) else None
+
+
 def wolt_site(wolt, page=""):
     """A lodge phone: one page of a wolt's own site, as its HTML, or None. Read from the host's own lodge each time, as
     the board is, and drawn the same way by the phone: sealed, so what a wolt wrote there runs with no powers at all,
     not the lodge's and not the phone's. Only a wolt of this phone's, only an .html page of its site (its front page
-    when none is named), only from the lodge itself, and never more than a page may hold."""
+    when none is named), only from the lodge itself, and never more than a page may hold.
+
+    A sealed page can load nothing from anywhere, so the page's own style sheets and pictures, when they are files of
+    the same site, are fetched here by the same rules and folded into the copy: a style sheet becomes a <style>, a
+    picture's address becomes the picture itself. Anything kept elsewhere stays out, as it would in any sealed page;
+    so does what a style sheet itself points to (its own url(...) pictures and fonts): those are left as written and
+    don't load. Pictures are png, jpeg, gif, webp or svg, and an svg stays a picture: it is only ever an <img>."""
     if not any(w["wolt"] == wolt for w in wolts()) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", wolt or ""):
         return None
     page = page or "index.html"
     if not SITE_PAGE.fullmatch(page) or not page.endswith(".html"):
         return None
-    url = LODGE_API + f"/wolt/{wolt}/site/{page}"
-
-    class Stay(urllib.request.HTTPRedirectHandler):  # the lodge's own answer or none: a redirect is not followed anywhere
-        def redirect_request(self, *a, **kw):
-            return None
-    try:
-        with urllib.request.build_opener(Stay, urllib.request.ProxyHandler({})).open(url, timeout=4) as r:
-            if r.status != 200 or r.headers.get_content_type() != "text/html":  # the parsed type, exactly: not anything with "html" in its name
-                return None
-            html = r.read(PAGE_HTML + 1)
-    except Exception:
+    got = site_get(wolt, page, {"text/html"}, PAGE_HTML)
+    if not got:
         return None
-    return html.decode("utf-8", "replace") if len(html) <= PAGE_HTML else None
+    html, left, room_left, had, until = got[0].decode("utf-8", "replace"), [SITE_FILES], [SITE_COPY - len(got[0])], {}, time.time() + SITE_TIME
+
+    def own(ref, kinds):  # one of the page's own files, fetched once, while there is room for it
+        path = site_path(page, ref)
+        if not path:
+            return None
+        if path not in had:
+            if left[0] <= 0 or time.time() > until:  # out of files or out of time: the rest of the page goes without
+                return None
+            left[0] -= 1
+            had[path] = site_get(wolt, path, kinds, min(SITE_FILE, max(room_left[0], 0)))
+            if had[path]:
+                room_left[0] -= len(had[path][0])
+        return had[path] if had[path] and had[path][1] in kinds else None
+
+    def attr(tag, name):  # an attribute's value, however it is quoted: ("…", '…' or bare), the unused ones None
+        m = re.search(rf"""\s{name}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""", tag, re.I)
+        return m.groups() if m else (None, None, None)
+
+    def sheet(m):
+        tag = m.group(0)
+        if "stylesheet" not in " ".join(x or "" for x in attr(tag, "rel")).lower():
+            return tag
+        f = own(next((x for x in attr(tag, "href") if x), ""), {"text/css"})
+        return "<style>" + f[0].decode("utf-8", "replace").replace("</", "<\\/") + "</style>" if f else ""  # a sheet can't close its own tag
+
+    def picture(m):
+        tag = m.group(0)
+        src = next((x for x in attr(tag, "src") if x), "")
+        f = own(src, set(SITE_KINDS) - {"text/css"}) if src and not src.startswith("data:") else None
+        if not f:
+            return tag
+        uri = f"data:{f[1]};base64," + base64.b64encode(f[0]).decode()
+        return re.sub(r"""(\ssrc\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s"'>]+)""", lambda k: k.group(1) + '"' + uri + '"', tag, count=1, flags=re.I)
+
+    html = re.sub(r"<link\b[^>]{0,2000}>", sheet, html, flags=re.I)
+    html = re.sub(r"<img\b[^>]{0,4000}>", picture, html, flags=re.I)
+    return html if len(html) <= SITE_COPY * 2 else None
 
 
 def log_status(wolt, got):

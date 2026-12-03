@@ -17,7 +17,20 @@ class FakeLodge(http.server.BaseHTTPRequestHandler):
                  "/wolt/softie/site/data.html": ("application/json", b"{}"),
                  "/wolt/softie/site/odd.html": ("application/xhtml+xml", b"<p>x</p>"),
                  "/wolt/softie/site/odd2.html": ("text/x-html-template", b"<p>x</p>"),
-                 "/wolt/stranger/site/index.html": ("text/html", b"<p>not this phone's wolt</p>")}
+                 "/wolt/stranger/site/index.html": ("text/html", b"<p>not this phone's wolt</p>"),
+                 "/wolt/stranger/site/secret.css": ("text/css", b"body{--secret:1}"),
+                 "/wolt/softie/site/style.css": ("text/css", b"body{color:red}/*</style><script>x()</script>*/"),
+                 "/wolt/softie/site/plans/local.css": ("text/css", b"p{margin:0}"),
+                 "/wolt/softie/site/art/face.png": ("image/png", b"\x89PNG-bytes"),
+                 "/wolt/softie/site/notcss.css": ("text/html", b"<p>pretending</p>"),
+                 "/wolt/softie/site/huge.css": ("text/css", b"a" * 500_000),
+                 "/wolt/softie/site/styled.html": ("text/html", b"""<link rel="stylesheet" href="style.css"><link rel='stylesheet' href='plans/local.css'>
+<link rel="icon" href="art/face.png"><link rel="stylesheet" href="https://fonts.example/x.css">
+<img alt="me" src="art/face.png" class="pixel"><img src="art/face.png"><img src="data:image/png;base64,AAAA"><img src="https://elsewhere.example/a.png"><p>hi</p>"""),
+                 "/wolt/softie/site/plans/deep.html": ("text/html", b"""<link rel=stylesheet href=../style.css><link rel="stylesheet" href="local.css"><img src="../art/face.png">"""),
+                 "/wolt/softie/site/sneaky.html": ("text/html", b"""<link rel="stylesheet" href="../../stranger/site/secret.css"><link rel="stylesheet" href="/wolt/stranger/site/secret.css">
+<link rel="stylesheet" href="..%2f..%2fstranger/site/secret.css"><link rel="stylesheet" href="//evil.example/x.css"><link rel="stylesheet" href="notcss.css">
+<link rel="stylesheet" href="huge.css"><link rel="stylesheet" href="style.css?x=1#y"><img src="../../stranger/site/index.html"><img src="/static/x.png"><p>still here</p>""")}
         if self.path == "/wolt/softie/site/away.html":
             self.send_response(302); self.send_header("Location", "/wolt/stranger/site/index.html"); self.end_headers(); return
         kind, body = pages.get(self.path, ("text/plain", b"no"))
@@ -77,6 +90,54 @@ class LodgeSite(unittest.TestCase):
         self.assertIsNone(self.r.wolt_site("softie", "odd.html"))  # nor anything that only has "html" in its type's name
         self.assertIsNone(self.r.wolt_site("softie", "odd2.html"))
         self.assertIsNone(self.r.wolt_site("softie", "big.html"))  # more than a page may hold
+
+
+    def test_a_pages_own_style_sheets_and_pictures_are_folded_into_the_copy(self):
+        import base64
+        html = self.r.wolt_site("softie", "styled.html")
+        self.assertIn("<style>body{color:red}", html)
+        self.assertIn("<style>p{margin:0}</style>", html)
+        self.assertNotIn('href="style.css"', html)
+        face = "data:image/png;base64," + base64.b64encode(b"\x89PNG-bytes").decode()
+        self.assertEqual(html.count(face), 2)
+        self.assertIn('alt="me"', html); self.assertIn('class="pixel"', html)  # the rest of the tag is kept
+        self.assertIn('<link rel="icon" href="art/face.png">', html)  # not a style sheet: left as it is
+        self.assertIn("data:image/png;base64,AAAA", html)
+        self.assertNotIn("fonts.example/x.css", html)  # a sheet kept elsewhere is dropped: a sealed page couldn't load it
+        self.assertIn("https://elsewhere.example/a.png", html)  # a picture kept elsewhere is left, and won't load
+        self.assertEqual(FakeLodge.asked.count("/wolt/softie/site/art/face.png"), 1)  # fetched once, used twice
+        self.assertIn("<p>hi</p>", html)
+
+    def test_a_style_sheet_cant_close_its_own_tag(self):
+        html = self.r.wolt_site("softie", "styled.html")
+        self.assertNotIn("</style><script>x()", html)
+        self.assertIn("<\\/style><script>x()<\\/script>", html)
+
+    def test_files_are_found_from_where_the_page_is(self):
+        html = self.r.wolt_site("softie", "plans/deep.html")
+        self.assertIn("<style>body{color:red}", html)
+        self.assertIn("<style>p{margin:0}</style>", html)
+        self.assertIn("data:image/png;base64,", html)
+
+    def test_nothing_from_outside_the_wolts_own_site_is_fetched_or_folded_in(self):
+        html = self.r.wolt_site("softie", "sneaky.html")
+        self.assertIn("<p>still here</p>", html)
+        self.assertNotIn("--secret", html)
+        self.assertNotIn("pretending", html)  # named .css, but not a style sheet
+        self.assertNotIn("a" * 1000, html)  # too big to fold in
+        self.assertIn("<style>body{color:red}", html)  # a query or a fragment on a name is dropped, the file is still the site's own
+        asked = [a for a in FakeLodge.asked if "stranger" in a or "static" in a or "evil" in a or "%" in a or ".." in a]
+        self.assertEqual(asked, [])
+
+    def test_where_a_file_is_is_worked_out_here(self):
+        at = self.r.site_path
+        self.assertEqual(at("index.html", "style.css"), "style.css")
+        self.assertEqual(at("plans/a.html", "../style.css"), "style.css")
+        self.assertEqual(at("plans/a.html", "./x/y.png"), "plans/x/y.png")
+        self.assertEqual(at("a.html", "s.css?v=3#top"), "s.css")
+        for bad in ("../x.css", "../../x.css", "/x.css", "//h/x.css", "https://h/x.css", "http:x.css", "javascript:x", "data:text/css,a", "x%2e.css", "a\\b.css", ".hidden.css", "", " ", "#top", "?x", "a b.css", "x" * 400):
+            self.assertIsNone(at("a.html" if bad == "../x.css" else "plans/a.html", bad), bad)
+        self.assertEqual(at("plans/a.html", "plans/../../x.css"), "x.css")  # up and down again, still inside the site
 
 
 if __name__ == "__main__":
