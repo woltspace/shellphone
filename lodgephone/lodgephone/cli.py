@@ -151,12 +151,12 @@ def launcher(source: str) -> str:
     return f"uvx --from {shlex.quote(source)} lodgephone serve --port $PORT"
 
 
-def manifest(port: int, source: str, keeper: str) -> dict:
+def manifest(port: int, source: str, keeper: str, public: bool = False) -> dict:
     """The app as the lodge reads it. The woltspace.json shipped beside this package is this, with the defaults: so a
     phone put in a lodge by copying that one file and a phone made by `up` are the same app (test_setup holds them equal)."""
     return {"name": APP, "description": "Lodge Phone: your wolts, one chat each", "stack": "python", "port": port,
             "start": launcher(source), "keeper": keeper, "source": "https://github.com/woltspace/shellphone/tree/main/lodgephone",
-            "public": True}
+            "public": public}  # private, like any new app: `lodgephone share` puts it behind the lodge's Cloudflare login
 
 
 def phone_kind(app_dir: Path) -> str:
@@ -210,10 +210,6 @@ def room(args: list):
         m = re.fullmatch(r"\s*(SHELLPHONE_[A-Z_]+)=(.*)", line)
         if m:
             os.environ.setdefault(m[1], m[2].strip())
-    if args[:1] == ["serve"] and not (os.environ.get("SHELLPHONE_ACCESS_TEAM") and os.environ.get("SHELLPHONE_ACCESS_AUD")):
-        # the app is in the lodge (its woltspace.json was copied in) but nobody has set it up: say the one thing to do
-        die("this Lodge Phone isn't set up yet, so it stays closed. On the lodge's computer run:  uvx lodgephone up\n"
-            "  (or ask the wolt that keeps it). That adds your Cloudflare login, you, your wolts and the connector.")
     os.environ["SHELLPHONE_LODGE"] = "1"
     os.environ.setdefault("SHELLPHONE_DATA", str(Path.cwd() / "data"))
     file = room_file()
@@ -221,22 +217,35 @@ def room(args: list):
     runpy.run_path(str(file), run_name="__main__")
 
 
+def known_owner(wd: Path) -> str:
+    """The owner a phone on this lodge was set up for, if there is one: the connector is on for them."""
+    try:
+        owners = json.loads((wd / ".space" / "platform" / "config.json").read_text())["channels"][CONNECTOR]["owners"]
+        return str(owners[0]) if owners else ""
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return ""
+
+
 def up(a):
     wd = wolts_dir()
-    cf = {} if (a.owner and a.team and a.aud and a.url) else from_cloudflare(wd)
-    a.team, a.aud, a.url = a.team or cf.get("team"), a.aud or cf.get("aud"), a.url or cf.get("url")
-    if not (a.team and a.aud):
-        die("couldn't read the phone's Cloudflare login from the lodge (CLOUDFLARE_API_TOKEN needs Access: Apps and Policies Read).\n"
-            "  Give them instead: --team TEAM.cloudflareaccess.com --aud AUD (Zero Trust > Access > Applications, the app covering "
-            + (a.url or f"{APP}.<your domain>") + ")")
-    a.owner = a.owner or pick_owner(cf.get("owners") or [])
+    share = bool(getattr(a, "share", False))
+    cf = {}
+    if share:  # the Cloudflare door: the lodge's own Cloudflare login, read from its account or given by hand
+        cf = {} if (a.owner and a.team and a.aud and a.url) else from_cloudflare(wd)
+        a.team, a.aud, a.url = a.team or cf.get("team"), a.aud or cf.get("aud"), a.url or cf.get("url")
+        if not (a.team and a.aud):
+            die("couldn't read the phone's Cloudflare login from the lodge (CLOUDFLARE_API_TOKEN needs Access: Apps and Policies Read).\n"
+                "  Give them instead: --team TEAM.cloudflareaccess.com --aud AUD (Zero Trust > Access > Applications, the app covering "
+                + (a.url or f"{APP}.<your domain>") + ")")
+        if not re.fullmatch(r"[a-z0-9-]+\.cloudflareaccess\.com", a.team):
+            die("--team is your team domain: NAME.cloudflareaccess.com")
+        if not re.fullmatch(r"[0-9a-f]{64}", a.aud):
+            die("--aud is the Access app's AUD tag (64 hex characters)")
+    a.owner = a.owner or known_owner(wd) or (pick_owner(cf.get("owners") or []) if share or sys.stdin.isatty() else "")
     if not re.fullmatch(r"[^@\s]+@[^@\s]+", a.owner or ""):
-        die("--owner is your email, the one your Cloudflare login uses")
-    if not re.fullmatch(r"[a-z0-9-]+\.cloudflareaccess\.com", a.team):
-        die("--team is your team domain: NAME.cloudflareaccess.com")
-    if not re.fullmatch(r"[0-9a-f]{64}", a.aud):
-        die("--aud is the Access app's AUD tag (64 hex characters)")
-    say(f"Owner {a.owner} · team {a.team} · address {a.url or '(none)'}")
+        die("--owner is your email: the name the phone knows you by" + (", the one your Cloudflare login uses" if share else
+            " (if you later put the phone behind a Cloudflare login, use the email you sign in there with)"))
+    say(f"Owner {a.owner}" + (f" · team {a.team} · address {a.url or '(none)'}" if share else " · on this computer only (lodgephone share adds a Cloudflare login)"))
     app_dir = wd / "apps" / APP
     owner = a.owner.lower()
 
@@ -247,7 +256,7 @@ def up(a):
         app_dir.mkdir(parents=True)
         taken = {x.get("port") for x in apps}
         port = next(p for p in range(4090, 4190) if p not in taken and free(p))
-        (app_dir / "woltspace.json").write_text(json.dumps(manifest(port, a.source, os.environ.get("WOLTSPACE_WOLT_NAME", "")), indent=2) + "\n")
+        (app_dir / "woltspace.json").write_text(json.dumps(manifest(port, a.source, os.environ.get("WOLTSPACE_WOLT_NAME", ""), share), indent=2) + "\n")
     elif not phone_kind(app_dir):
         die(f"{app_dir} is another app, not a Lodge Phone: nothing changed. Move it away or pick another lodge.")
     elif phone_kind(app_dir) == "clone":
@@ -257,8 +266,18 @@ def up(a):
         say(f"1. The phone is already at {app_dir}: " + (f"it now runs {a.source}" if changed else "keeping it"))
     clone = phone_kind(app_dir) == "clone"
     port = json.loads((app_dir / "woltspace.json").read_text())["port"]
-    env = f"SHELLPHONE_ACCESS_TEAM={a.team}\nSHELLPHONE_ACCESS_AUD={a.aud}\n" + (f"SHELLPHONE_URL={a.url}\n" if a.url else "")
-    write_private(app_dir / ".access.env", env)
+    if share:  # the signed-login door: what the room checks a login against. A phone already shared stays shared on a plain `up`
+        env = f"SHELLPHONE_ACCESS_TEAM={a.team}\nSHELLPHONE_ACCESS_AUD={a.aud}\n" + (f"SHELLPHONE_URL={a.url}\n" if a.url else "")
+        changed = not (app_dir / ".access.env").exists() or (app_dir / ".access.env").read_text() != env
+        write_private(app_dir / ".access.env", env)
+        file = app_dir / "woltspace.json"
+        m = json.loads(file.read_text())
+        if not m.get("public"):
+            m["public"] = True
+            file.write_text(json.dumps(m, indent=2) + "\n")
+        if changed and running():  # the room reads its login settings once, when it starts
+            lodge("POST", f"/apps/{APP}/stop")
+    a.shared = (app_dir / ".access.env").exists()
 
     # 2. you and your wolts
     # a clone's room is its own file (its data may be older than this package's room expects)
@@ -308,18 +327,72 @@ def up(a):
 
 
 def finish(a, wd: Path):
-    # 4. start it (a phone whose version changed was stopped in step 1)
+    # 4. start it (a phone whose version or login settings changed was stopped on the way)
     if not running():
         lodge("POST", f"/apps/{APP}/start")
-    # Reachable at its address, behind the lodge's Cloudflare login. Only on a lodge with its own tunnel: without one
-    # the lodge would hand the app a throwaway public address, where no login the phone trusts can ever be shown.
+    # Reachable at its address only with the signed-login door on, and only on a lodge with a tunnel of its own:
+    # without one the lodge would hand the app a throwaway public address, where no login the phone trusts can be shown.
     named = bool(lodge_env(wd).get("CLOUDFLARE_TUNNEL_URL"))
-    if named:
+    if a.shared and named:
         lodge("POST", f"/apps/{APP}/share")
-    say("4. The phone is started." + (f" Open {a.url} on your phone and add it to your home screen." if a.url and named else ""))
-    if not named:
-        say("   It is not shared: this lodge has no Cloudflare tunnel of its own (the woltspace cloudflare skill sets one up). Then run this again.")
+    say("4. The phone is started. On this computer: lodgephone open" + (f"\n   From anywhere: {a.url}, behind your Cloudflare login. On a phone, add it to your home screen." if a.shared and named and a.url else ""))
+    if a.shared and not named:
+        say("   It is not shared: this lodge has no Cloudflare tunnel of its own (the woltspace cloudflare skill sets one up). Then run: lodgephone share")
     say("   The lodge starts the connector when it starts: restart the lodge once (woltspace restart), the owner's call.")
+
+
+def the_phone(wd: Path) -> Path:
+    app_dir = wd / "apps" / APP
+    if not phone_kind(app_dir):
+        die("there is no Lodge Phone on this lodge yet: run  lodgephone up")
+    return app_dir
+
+
+def open_phone(a):
+    """A one-time link for this computer's browser: it leaves a login there and is then spent. The room's own command
+    makes the code, on the phone's own data; nothing about it is kept here."""
+    wd = wolts_dir()
+    app_dir, owner = the_phone(wd), known_owner(wd)
+    if not owner:
+        die("this phone has no owner yet: run  lodgephone up --owner YOUR_EMAIL")
+    clone = phone_kind(app_dir) == "clone"
+    run = lambda *args: subprocess.run([sys.executable, *(["room.py"] if clone else ["-m", "lodgephone", "room"]), *args], cwd=app_dir, capture_output=True, text=True)
+    if a.sign_out_all:
+        got = run("door-sign-out")
+        if got.returncode:
+            die(f"couldn't sign out: {got.stderr.strip()[-300:]}")
+        return say("Every browser is signed out of this phone's local door. Open it again with: lodgephone open")
+    got = run("door-code", owner)
+    if got.returncode:
+        die(f"couldn't make a link: {got.stderr.strip()[-300:]}" + (" (this phone's room is older than the local door: update it)" if clone else ""))
+    port = json.loads((app_dir / "woltspace.json").read_text())["port"]
+    link = f"http://127.0.0.1:{port}/?k={got.stdout.strip()}"
+    if not running():
+        lodge("POST", f"/apps/{APP}/start")
+    if a.print or not sys.stdout.isatty():
+        return say(link + "\n(works once, for ten minutes, in a browser on this computer)")
+    import webbrowser
+    say("Opening the phone in your browser." if webbrowser.open(link) else link + "\n(works once, for ten minutes, in a browser on this computer)")
+
+
+def unshare(a):
+    """Shut the signed-login door: the phone is on this computer only again. Its chats and local logins stay."""
+    wd = wolts_dir()
+    app_dir = the_phone(wd)
+    lodge("POST", f"/apps/{APP}/unshare")
+    was = running()
+    if was:
+        lodge("POST", f"/apps/{APP}/stop")
+        if running():
+            die("the phone didn't stop, so it still takes the Cloudflare login: stop the lodgephone app, then run this again.")
+    (app_dir / ".access.env").unlink(missing_ok=True)
+    file = app_dir / "woltspace.json"
+    m = json.loads(file.read_text())
+    m["public"] = False
+    file.write_text(json.dumps(m, indent=2) + "\n")
+    if was:
+        lodge("POST", f"/apps/{APP}/start")
+    say("The phone is on this computer only now: lodgephone open")
 
 
 def main():
@@ -329,20 +402,35 @@ def main():
     s.add_argument("--port", type=int, required=True)
     s = sub.add_parser("room", help="the room's own commands, on this folder's data")
     s.add_argument("args", nargs=argparse.REMAINDER)
-    s = sub.add_parser("up")
-    s.add_argument("--from", dest="source", default=f"lodgephone=={__version__}", metavar="SPEC",
-                   help="what the app installs to run itself (default: this version from PyPI)")
-    s.add_argument("--owner", help="your email (your Cloudflare login); read from the Access policy when it lets in one person")
-    s.add_argument("--name", help="your name in the phone")
-    s.add_argument("--team", help="TEAM.cloudflareaccess.com (read from the lodge's Cloudflare account)")
-    s.add_argument("--aud", help="the Access app's AUD tag (read from the Access app covering the phone's address)")
-    s.add_argument("--url", help="the phone's address (default: https://lodgephone.<your lodge's domain>)")
+    s = sub.add_parser("open", help="open the phone in this computer's browser: a one-time link that leaves a login there")
+    s.add_argument("--print", action="store_true", help="print the link instead of opening it")
+    s.add_argument("--sign-out-all", action="store_true", help="end every local login instead")
+    sub.add_parser("unshare", help="take the phone off its Cloudflare address: this computer only again")
+    for name, text in (("up", "set the phone up on this lodge, on this computer only (run it again after you add a wolt)"),
+                       ("share", "also put the phone behind the lodge's Cloudflare login, at an address of its own")):
+        s = sub.add_parser(name, help=text)
+        s.set_defaults(share=name == "share")
+        add_up_arguments(s)
     a = ap.parse_args()
     if a.cmd == "serve":
         return room(["serve", "--port", str(a.port)])
     if a.cmd == "room":
         return room(a.args)
+    if a.cmd == "open":
+        return open_phone(a)
+    if a.cmd == "unshare":
+        return unshare(a)
     up(a)
+
+
+def add_up_arguments(s):
+    s.add_argument("--from", dest="source", default=f"lodgephone=={__version__}", metavar="SPEC",
+                   help="what the app installs to run itself (default: this version from PyPI)")
+    s.add_argument("--owner", help="your email: the name the phone knows you by (with share: your Cloudflare login, read from the Access policy when it lets in one person)")
+    s.add_argument("--name", help="your name in the phone")
+    s.add_argument("--team", help="TEAM.cloudflareaccess.com (read from the lodge's Cloudflare account)")
+    s.add_argument("--aud", help="the Access app's AUD tag (read from the Access app covering the phone's address)")
+    s.add_argument("--url", help="the phone's address (default: https://lodgephone.<your lodge's domain>)")
 
 
 if __name__ == "__main__":

@@ -6,5 +6,5 @@
   "start": "uvx --from lodgephone lodgephone serve --port $PORT",
   "keeper": "set-me",
   "source": "https://github.com/woltspace/shellphone/tree/main/lodgephone",
-  "public": true
+  "public": false
 }
