@@ -5,6 +5,7 @@
 """
 import contextlib, http.cookiejar, io, json, os, re, shlex, signal, subprocess, sys, tempfile, time, unittest, urllib.error, urllib.parse, urllib.request
 from unittest.mock import patch
+os.environ.pop("SHELLPHONE_LODGE", None)  # these are a shared room's tests (a main agent, guests): never a lodge phone, whatever ran them
 import sys as _sys, pathlib as _pathlib
 _sys.path.insert(0, str(_pathlib.Path(__file__).resolve().parent))
 from aspage import as_page  # noqa: E402

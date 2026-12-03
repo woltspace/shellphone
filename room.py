@@ -32,6 +32,19 @@ TTS_MODEL = os.environ.get("SHELLPHONE_TTS_MODEL", "pocket")
 SPEECH_KEY = os.environ.get("SHELLPHONE_SPEECH_KEY", "")  # for a hosted speech service; sent as a Bearer token
 LOCK = threading.RLock()
 DEV = False
+
+
+def lodge_phone():
+    """This room is a lodge phone (SHELLPHONE_LODGE, set by `lodgephone serve`): one person and their own wolts, a
+    chat per wolt, only behind that person's login. Everything a lodge phone does differently asks here, or lodge_page."""
+    return bool(os.environ.get("SHELLPHONE_LODGE"))
+
+
+def lodge_page():
+    """The page draws itself as a lodge phone ("lodge" in /api/state), and the host may use what only that page has
+    (its home screen, sessions, groups). Also in --dev, which is how the lodge phone's page is worked on and tested."""
+    return lodge_phone() or DEV
+
 LINKER = None  # set by the `shellphone` command: the room's switch between "only on this computer" and "linked" (info, on, off)
 OUTSIDE = None  # set by the `shellphone` command while the room is linked through a tunnel (shellphone/outside.py): its address there, and who each outside link belongs to
 CORE = None  # set by the `shellphone` command: the room's rules, who may do what (shellphone/core.py). Every door asks it
@@ -97,6 +110,8 @@ create table if not exists faces(email text primary key, face text not null);
 create table if not exists chat_names(thread text primary key, name text not null, by text not null, at real not null);
 create table if not exists reactions(msg text not null, who text not null, emoji text not null, at real not null, primary key(msg, who));
 create table if not exists reaction_log(n integer primary key autoincrement, msg text not null);
+create table if not exists groups(gid text primary key, thread text unique not null, lead text not null, members text not null,
+  at real not null, closed integer not null default 0);
 """
 CON = None
 
@@ -223,19 +238,26 @@ def thread_of(value):
     return {"thread": root.get("thread") or root["id"]}
 
 
-def append(who=None, **fields):
+def append(who=None, group=None, **fields):
     """who: for a message that starts a chat, who is in it or paused in it from its first message ({agent: "in" | "paused"}).
     Set in the same step as the message, so an agent picked for a new chat already hears its first message."""
     if who:
         fields = {**fields, "picked": True}  # its agents were picked with it: see hears_main
-    m = {"id": uuid.uuid4().hex, "at": time.time(), **fields}
-    rest = {k: v for k, v in fields.items() if k != "kind"}
+    wakes = fields.get("wakes") is True  # only a wolt's own words, posted as a message, may wake (the caller says so)
+    fields = {k: v for k, v in fields.items() if k not in ("asks", "capped", "wakes")}  # asks, capped: the room's own words, below
     with tx() as c:
+        fields = {**fields, **(wolt_asks(c, fields) if wakes else {})}
+        for wolt in fields.get("asks") or []:  # they show working the moment it lands, as for a person's @
+            set_working(c, wolt, ASKED_FOR, fields["thread"])
+        m = {"id": uuid.uuid4().hex, "at": time.time(), **fields}
+        rest = {k: v for k, v in fields.items() if k != "kind"}
         n = c.execute("insert into messages (id, at, kind, data) values (?, ?, ?, ?)", (m["id"], m["at"], fields["kind"], json.dumps(rest))).lastrowid
         for wolt, state in (who or {}).items():
             c.execute("insert or replace into thread_who values (?, ?, ?)", (m["id"], wolt, state))
-        if fields.get("thread") and fields["kind"] in ("human", "wolt"):
-            brings_in(c, fields["thread"], m)
+        if group:  # a lodge phone group: its members are fixed here, in the same step as its first message
+            make_group(c, m["id"], group)
+        if fields.get("thread") and fields["kind"] in ("human", "wolt") and not group_of(fields["thread"], c):
+            brings_in(c, fields["thread"], m)  # a lodge group's members are fixed: a tag in it brings nobody in
     m = {"n": n, **m}
     if fields.get("kind") in ("human", "wolt") and (fields.get("text") or fields.get("files")):
         threading.Thread(target=notify, args=(m,), daemon=True).start()
@@ -259,9 +281,106 @@ def asks(m, wolt, owner):
         m.get("kind") == "human" and canon(m.get("email") or "") == canon(owner) and bool(re.search(rf"\b{re.escape(wolt)}\b", low)))
 
 
+def group_targets(text, g, lead=True):
+    """Who a group message is for: the members it @names, else the lead (lead=False: else nobody); nobody when it
+    @names someone who isn't in the group. The lodge connector decides this when it hands the message over (its targets_of): this reads the text the
+    same way (whole handles, no code, no quoted lines), and tests/test_lodge_groups.py holds the two together."""
+    members = {w.lower(): w for w in g["members"]}
+    text = re.sub(r"`[^`\n]*`", " ", re.sub(r"```.*?(```|$)", " ", text or "", flags=re.S))
+    text = "\n".join(line for line in text.split("\n") if not line.lstrip().startswith(">"))
+    named = [n.rstrip(".").lower() for n in re.findall(r"(?<![A-Za-z0-9_.@-])@([A-Za-z0-9][A-Za-z0-9_.-]*)", text)]
+    if any(n not in members for n in named):
+        return []
+    return list(dict.fromkeys(members[n] for n in named)) or ([w for w in g["members"] if w == g["lead"]] if lead else [])
+
+
+GROUP_WAKES = 10  # wolts woken by wolts in a group, after a person's last message there: then it waits for the person
+
+
+def wolt_asks(c, fields):
+    """A wolt's message in its group wakes the members it @names: {"asks": [wolts]}, or {} (most messages: no @, wakes
+    nobody), or {"capped": True} when that would be more than GROUP_WAKES wolts woken by wolts since a person last
+    wrote there (each wolt woken counts; one that doesn't all fit wakes nobody). Worked out here, once, in the step that
+    stores the message: the connector hands it to exactly these, and a wolt can't set it. Only for a message a wolt
+    posts as its own words and marks so (POST /lodge/messages with "wakes": true): never a file's or a page's caption,
+    and never a line its connector writes for it (a notice, the lodge's answer to a pick)."""
+    g = group_of(fields.get("thread"), c) if fields.get("kind") == "wolt" else None
+    if not g or g["closed"] or fields.get("wolt") not in g["members"]:
+        return {}
+    paused = {row["wolt"] for row in c.execute("select wolt from wolts where paused").fetchall()}
+    to = [w for w in group_targets(fields.get("text"), g, lead=False) if w != fields["wolt"] and w not in paused]
+    if not to:
+        return {}
+    woke = 0
+    for row in c.execute("select kind, data from messages where json_extract(data, '$.thread') = ? and kind in ('human', 'wolt') order by n desc", (g["thread"],)):
+        if row["kind"] == "human":
+            break
+        woke += len(json.loads(row["data"]).get("asks") or [])
+    return {"capped": True} if woke + len(to) > GROUP_WAKES else {"asks": to}
+
+
+def group_asks(m, wolt, g):
+    """Whether a group's message is for this wolt: a person's, by who it names (group_targets); a wolt's, by what the
+    room worked out when it was said (wolt_asks). The other members read along but are handed nothing, so they must not
+    show working."""
+    if not g or g["closed"]:
+        return False
+    return wolt in (group_targets(m.get("text"), g) if m.get("kind") == "human" else (m.get("asks") or []) if m.get("kind") == "wolt" else [])
+
+
 def tagged(m, wolt):
     """An explicit @tag. Only that brings a wolt into a thread: saying its name ("ok becky's paused") doesn't."""
     return bool(re.search(rf"@{re.escape(wolt)}\b", (m.get("text") or "").lower()))
+
+
+# A lodge phone group: you and several of your wolts in one chat. Its members are fixed when it starts (the first one
+# picked leads: it answers whatever names nobody). The lodge connector reads the groups a wolt is in (/lodge/groups) and
+# decides who a message goes to; the room only keeps who is in and refuses a post from anyone else.
+def make_group(c, thread, members):
+    for _ in range(20):  # 10 hex, checked against every group this room ever had (a closed one keeps its id)
+        gid = secrets.token_hex(5)
+        if not c.execute("select 1 from groups where gid = ?", (gid,)).fetchone():
+            c.execute("insert into groups values (?, ?, ?, ?, ?, 0)", (gid, thread, members[0], json.dumps(members), time.time()))
+            return gid
+    raise RuntimeError("no free group id")
+
+
+GROUPS_AN_HOUR = 3  # what one wolt may start: a wolt gone wrong fills the phone with a few chats, not with hundreds
+
+
+def wolt_group(l, members, text, title=None):
+    """A group started by a wolt: (its first message, None) or (None, why not). The wolt leads it and says in its first
+    message why it started it. Starting one wakes nobody: in a group, only the person's own messages reach a wolt."""
+    here = {w["wolt"]: w for w in wolts()}
+    others = [w for w in members if w != l["wolt"]] if isinstance(members, list) and all(isinstance(w, str) for w in members) else None
+    if not others or len(set(others)) != len(others) or len(others) > 7:
+        return None, "members is a list of 1 to 7 other wolts in this room, each once"
+    if any(w not in here or canon(here[w]["owner"]) != canon(l["owner"]) for w in others):
+        return None, "every member is a wolt of your own person, in this room"
+    if not text:
+        return None, "text is the group's first message: say why you started it"
+    group = [l["wolt"], *others]
+    named = " ".join(str(title or "").split())[:80]
+    with LOCK:  # counted and started in one step: two asks at the same moment can't both be the third
+        mine = q("select 1 from groups g join messages m on m.id = g.thread where g.lead = ? and m.kind = 'wolt' and g.at > ?", l["wolt"], time.time() - 3600)
+        if len(mine) >= GROUPS_AN_HOUR:
+            return None, f"you started {GROUPS_AN_HOUR} groups in the last hour: use one of them"
+        return append(who={w: "in" for w in group}, group=group, kind="wolt", wolt=l["wolt"], owner=l["owner"],
+                      creature=l.get("creature", "raccoon"), text=text, **({"title": named} if named else {})), None
+
+
+def group_of(thread, c=None):
+    if not thread:
+        return None
+    row = (c.execute("select * from groups where thread = ?", (thread,)).fetchone() if c
+           else (q("select * from groups where thread = ?", thread) or [None])[0])
+    return {"gid": row["gid"], "thread": row["thread"], "lead": row["lead"], "members": json.loads(row["members"]),
+            "closed": bool(row["closed"])} if row else None
+
+
+def groups_now(wolt=None):
+    out = [group_of(r["thread"]) for r in q("select thread from groups order by at")]
+    return [g for g in out if g and (wolt is None or wolt in g["members"])]
 
 
 def set_working(c, wolt, seconds, tid=""):
@@ -288,9 +407,14 @@ def mark_asked(text, email, tid=None, start=None):
     """Tagged wolts light up the moment the message lands, even before their connector picks it up. start: a main-chat
     message, which starts a chat of its own: they light up in that chat, where the person now is."""
     with tx() as c:
+        at = tid or (start or {}).get("id")  # a group's opening message is its thread
+        g = group_of(at, c)
         for l in wolts():
             m = {**(start or {}), "kind": "human", "email": email, "text": text}
-            if not l["paused"] and asks(m, l["wolt"], l["owner"]) and (hears(tid, l["wolt"]) if tid else hears_main(m, l["wolt"])):
+            if g:  # a group: only who it is for, whoever else it names
+                if not l["paused"] and group_asks(m, l["wolt"], g):
+                    set_working(c, l["wolt"], ASKED_FOR, at)
+            elif not l["paused"] and asks(m, l["wolt"], l["owner"]) and (hears(tid, l["wolt"]) if tid else hears_main(m, l["wolt"])):
                 set_working(c, l["wolt"], ASKED_FOR, tid or (start or {}).get("id"))
 
 
@@ -314,7 +438,7 @@ def main_wolt():
 def chat_main():
     """Who a new chat includes by itself. A lodge phone has no main agent: every chat is you and the wolt you picked,
     so nobody joins it unasked (the room may still keep a main wolt for its own bookkeeping)."""
-    return None if os.environ.get("SHELLPHONE_LODGE") else main_wolt()
+    return None if lodge_phone() else main_wolt()
 
 
 def keep_main(c):
@@ -334,7 +458,7 @@ def hears_main(m, wolt):
         picked = q("select state from thread_who where thread = ? and wolt = ?", m["id"], wolt)
         if picked:
             return picked[0]["state"] == "in"
-    if os.environ.get("SHELLPHONE_LODGE"):  # a lodge phone: only the wolts the chat was started with, or tagged
+    if lodge_phone():  # a lodge phone: only the wolts the chat was started with, or tagged
         return tagged(m, wolt)
     main = main_wolt()
     return not main or wolt == main or tagged(m, wolt)
@@ -451,6 +575,8 @@ def seed(c, tid):
     if c.execute("select 1 from thread_seen where thread = ?", (tid,)).fetchone():
         return
     c.execute("insert into thread_seen values (?)", (tid,))
+    if group_of(tid, c):  # a lodge phone group: its members were fixed when it started, nobody comes in by a tag
+        return
     known = {l["wolt"]: l["owner"] for l in wolts()}
     for m in thread(tid):
         if m["kind"] == "wolt" and m.get("wolt") in known:
@@ -502,10 +628,13 @@ def where_in(tid, wolt):
         seed(c, tid)
     if any(l["wolt"] == wolt and l["paused"] for l in wolts()):  # paused for the whole room: paused here too
         return "paused"
+    g = group_of(tid)
+    if g:  # a lodge phone group: its members, and only while it's open
+        return "in" if wolt in g["members"] and not g["closed"] else None
     row = q("select state from thread_who where thread = ? and wolt = ?", tid, wolt)
     if row:
         return row[0]["state"]
-    if os.environ.get("SHELLPHONE_LODGE"):  # a lodge phone: every chat is you and one wolt, the main one included
+    if lodge_phone():  # a lodge phone: every chat is you and one wolt, the main one included
         return None
     return "in" if wolt == main_wolt() else None  # the main agent: in every thread unless switched off there
 
@@ -533,6 +662,9 @@ def set_who(tid, wolt, state):
 
 def shut(l, where):
     """Why this agent can't post in the thread it names, if it can't."""
+    g = group_of(where.get("thread"))
+    if g and (g["closed"] or l["wolt"] not in g["members"]):
+        return "that group is closed" if g["closed"] else "you're not in that group"
     if where.get("thread") and where_in(where["thread"], l["wolt"]) == "paused":
         return "you're paused in this thread: you get nothing from it and can't post in it until a person brings you back"
 
@@ -1019,12 +1151,31 @@ def check_status(d):
     if not isinstance(d, dict):
         return None
     words = lambda x, n: x.strip()[:n] if isinstance(x, str) and x.strip() else ""
+    some = lambda x: x if isinstance(x, list) else []  # a list, or nothing: a sentence where a list goes isn't spelled out letter by letter
     out = {"now": words(d.get("now"), 140)}
-    out["waiting"] = [{"ask": words(w.get("ask"), 200), "choices": [words(c, 40) for c in (w.get("choices") or [])[:4] if words(c, 40)]}
-                      for w in (d.get("waiting") or [])[:3] if isinstance(w, dict) and words(w.get("ask"), 200)]
-    out["next"] = [words(n, 120) for n in (d.get("next") or [])[:6] if words(n, 120)]
-    out["live"] = [words(n, 120) for n in (d.get("live") or [])[:8] if words(n, 120)]
-    return out if out["now"] or out["waiting"] or out["next"] or out["live"] else None
+    out["waiting"] = [{"ask": words(w.get("ask"), 200), "choices": [words(c, 40) for c in some(w.get("choices"))[:4] if words(c, 40)]}
+                      for w in some(d.get("waiting"))[:3] if isinstance(w, dict) and words(w.get("ask"), 200)]
+    out["next"] = [words(n, 120) for n in some(d.get("next"))[:6] if words(n, 120)]
+    out["live"] = [words(n, 120) for n in some(d.get("live"))[:8] if words(n, 120)]
+    # its board: a page of its own on its site (a file name there, nothing else), which the phone opens sealed
+    board = d.get("board")
+    if isinstance(board, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,60}\.html", board):
+        out["board"] = board
+    return out if out["now"] or out["waiting"] or out["next"] or out["live"] or out.get("board") else None
+
+
+def wolt_board(wolt):
+    """A lodge phone: the wolt's board, a page it keeps on its own site and names in its status ("board": "board.html").
+    Its HTML, read from the host's own lodge each time it is opened, or None. The phone draws it sealed, like any page."""
+    name = (wolt_statuses().get(wolt) or {}).get("board")
+    if not name:
+        return None
+    try:
+        with urllib.request.urlopen(LODGE_API + f"/wolt/{urllib.parse.quote(wolt)}/site/{name}", timeout=4) as r:
+            html = r.read(PAGE_HTML + 1)
+    except Exception:
+        return None
+    return html.decode("utf-8", "replace") if len(html) <= PAGE_HTML else None
 
 
 def log_status(wolt, got):
@@ -1619,6 +1770,8 @@ def for_wolt(req, l):
         return reply(403, {"error": "you're paused in this room: you hear nothing and can't post until the room's host or your keeper brings you back"})
     if req.method == "GET":
         after = int(q.get("after", ["0"])[0] or 0)
+        if path == "/lodge/groups":  # a lodge phone's groups this wolt is in: who is in each, who leads
+            return reply(200, {"owner": l["owner"], "host": host(), "groups": groups_now(l["wolt"])})
         if path == "/lodge/thread":  # a wolt answering in a thread reads it whole, however long ago it started
             found = thread(q.get("id", [""])[0])
             if len(found) > 1 and not hears(found[0]["id"], l["wolt"]):  # a thread is read by the agents in it
@@ -1657,10 +1810,12 @@ def for_wolt(req, l):
                 of = message(r.get("of") or "") if r.get("wolt") == l["wolt"] else None
                 return bool(of) and heard(of, l["wolt"])
             new = [m if m["kind"] != "reaction" or felt(m) else {"n": m["n"], "id": m["id"], "at": m["at"], "kind": "unheard"} for m in new]
-            fresh = [m for m in new if m.get("at", 0) > time.time() - 60 and m.get("text") and (
-                m["kind"] == "human" or (m["kind"] == "wolt" and m.get("wolt") != l["wolt"] and asks(m, l["wolt"], l["owner"])))]  # a reaction lights nothing: what it means is the agent's to say
+            grouped = {t: group_of(t) for t in {m.get("thread") or m["id"] for m in new}}  # a group's opening message is its thread
+            group = lambda m: grouped.get(m.get("thread") or m["id"])  # a group's message lights only who it is for (group_asks)
+            fresh = [m for m in new if m.get("at", 0) > time.time() - 60 and m.get("text") and (group_asks(m, l["wolt"], group(m)) if group(m) else (
+                m["kind"] == "human" or (m["kind"] == "wolt" and m.get("wolt") != l["wolt"] and asks(m, l["wolt"], l["owner"]))))]  # a reaction lights nothing: what it means is the agent's to say
             def lit(m):  # how long it shows working
-                return ASKED_FOR if asks(m, l["wolt"], l["owner"]) else HEARD_FOR
+                return ASKED_FOR if group(m) or asks(m, l["wolt"], l["owner"]) else HEARD_FOR
             where = lambda m: m.get("thread") or m["id"]  # a main-chat message starts its own chat: working there
             read = [m["id"] for m in new if m["kind"] == "human"]
             with tx() as c:  # the wolt is reading these now: a read receipt each, and it's working on them
@@ -1677,8 +1832,14 @@ def for_wolt(req, l):
         where = thread_of(q.get("thread", [""])[0])
         if shut(l, where):
             return reply(403, {"error": shut(l, where)})
+        try:  # what its connector knows of it (Info), as on a message: ?meta={...}
+            extra, problem = check_extra({"meta": json.loads(q["meta"][0])} if q.get("meta") else {})
+        except ValueError:
+            extra, problem = {}, "meta is up to 12 short strings"
+        if problem:
+            return reply(400, {"error": problem})
         m = append(kind="wolt", wolt=l["wolt"], owner=l["owner"], creature=l.get("creature", "raccoon"),
-                   text=q.get("text", [""])[0].strip()[:8000], files=save_uploads(q, req.read(UPLOAD_LIMIT * min(10, len(q.get("name", [""]))))), **where)
+                   text=q.get("text", [""])[0].strip()[:8000], files=save_uploads(q, req.read(UPLOAD_LIMIT * min(10, len(q.get("name", [""]))))), **extra, **where)
         with tx() as c:
             stop_working(c, l["wolt"], where.get("thread") or "")  # done here; still lit wherever else it is working
         return reply(200, m)
@@ -1730,13 +1891,16 @@ def for_wolt(req, l):
         where = thread_of(data.get("thread"))
         if shut(l, where):
             return reply(403, {"error": shut(l, where)})
+        extra, problem = check_extra({"meta": data["meta"]} if data.get("meta") is not None else {})
+        if problem:
+            return reply(400, {"error": problem})
         p, problem = put_page(l["wolt"], data.get("html"), data.get("title"), data.get("line"), data.get("id"))
         if problem:
             return reply(404 if problem == "there's no such page" else 400, {"error": problem})
         if data.get("id"):
             return reply(200, {"id": p["id"], "v": p["v"]})
         m = append(kind="wolt", wolt=l["wolt"], owner=l["owner"], creature=l.get("creature", "raccoon"), text=str(data.get("text", "")).strip()[:8000],
-                   page={"id": p["id"], "title": p["title"], "line": p["line"], "v": p["v"]}, **where)
+                   page={"id": p["id"], "title": p["title"], "line": p["line"], "v": p["v"]}, **extra, **where)
         with tx() as c:
             c.execute("update pages set message = ? where id = ?", (m["id"], p["id"]))
             stop_working(c, l["wolt"], where.get("thread") or "")  # done here; still lit wherever else it is working
@@ -1746,6 +1910,11 @@ def for_wolt(req, l):
             return reply(400, {"error": "a change needs an op"})
         n, problem = change_page(data.get("id"), {"kind": "wolt", "name": l["wolt"]}, data["op"])
         return reply(404 if problem == "there's no such page" else 400, {"error": problem}) if problem else reply(200, {"n": n})
+    if path == "/lodge/groups":  # a wolt starts a group when its person asks: itself (it leads) and other wolts of theirs
+        if not lodge_page():
+            return reply(404, {"error": "not found"})
+        m, problem = wolt_group(l, data.get("members"), str(data.get("text", "")).strip()[:8000], data.get("title"))
+        return reply(400, {"error": problem}) if problem else reply(200, {**m, "group": group_of(m["id"])})
     if path == "/lodge/messages":
         text = str(data.get("text", "")).strip()[:8000]
         card, problem = check_card(data.get("card"))
@@ -1760,7 +1929,7 @@ def for_wolt(req, l):
         if problem:
             return reply(400, {"error": problem})
         m = append(kind="wolt", wolt=l["wolt"], owner=l["owner"], creature=l.get("creature", "raccoon"), text=text,
-                   **({"card": card} if card else {}), **extra, **where)
+                   **({"card": card} if card else {}), **({"wakes": True} if data.get("wakes") is True and text else {}), **extra, **where)
         with tx() as c:
             stop_working(c, l["wolt"], where.get("thread") or "")  # done here; still lit wherever else it is working
         if data.get("voice") is True:  # the wolt says per message whether it's a voice note
@@ -1789,21 +1958,26 @@ def for_person(req, email):
             got, rx = reactions_since(int(rx) if rx.isdigit() else 0, {m["id"] for m in sent})
             if q.get("here") == ["1"]:  # the page is on screen: it sees new messages itself
                 ACTIVE[email] = time.time()
-            return reply(200, {"version": page_version(), "title": title(), "me": email, "host": host(), "members": members(), "working": working_now(), "working_in": working_in_now(), "unreachable": unreachable_now(), "seen": receipts(), "pages": pages_now(), "who": who_now(), "who_default": WHO_DEFAULT, "main": chat_main(), "looks": looks_now(), "faces": faces_now(), "names": chat_names(), "reactions": got, "rx": rx, **desk_for(email), "terminals": terminals() if email and email == host() else {}, **({"layout": layout_now(), **({"active": active_wolts(), "status": wolt_statuses()} if email == host() else {})} if os.environ.get("SHELLPHONE_LODGE") or DEV else {}), "messages": sent})
+            return reply(200, {"version": page_version(), "title": title(), "me": email, "host": host(), "members": members(), "working": working_now(), "working_in": working_in_now(), "unreachable": unreachable_now(), "seen": receipts(), "pages": pages_now(), "who": who_now(), "who_default": WHO_DEFAULT, "main": chat_main(), "looks": looks_now(), "faces": faces_now(), "names": chat_names(), **({"lodge": True, "groups": {g["thread"]: g for g in groups_now()}} if lodge_page() else {}), "reactions": got, "rx": rx, **desk_for(email), "terminals": terminals() if email and email == host() else {}, **({"layout": layout_now(), **({"active": active_wolts(), "status": wolt_statuses()} if email == host() else {})} if lodge_page() else {}), "messages": sent})
         if path == "/api/sessions":  # a lodge phone: one wolt's sessions, for its card (the host's own lodge: the host only)
-            if not (os.environ.get("SHELLPHONE_LODGE") or DEV) or email != host():
+            if not lodge_page() or email != host():
                 return reply(404, {"error": "not found"})
             got = wolt_sessions(q.get("wolt", [""])[0])
             return reply(200, {"sessions": got}) if got is not None else reply(502, {"error": "the lodge isn't answering"})
         if path == "/api/apps":  # a lodge phone: the lodge's apps, for the tray (the host only)
-            if not (os.environ.get("SHELLPHONE_LODGE") or DEV) or email != host():
+            if not lodge_page() or email != host():
                 return reply(404, {"error": "not found"})
             got = lodge_apps()
             return reply(200, {"apps": got}) if got is not None else reply(502, {"error": "the lodge isn't answering"})
         if path == "/api/status/history":  # a lodge phone: one wolt's board history (the host only)
-            if not (os.environ.get("SHELLPHONE_LODGE") or DEV) or email != host():
+            if not lodge_page() or email != host():
                 return reply(404, {"error": "not found"})
             return reply(200, {"history": status_history(q.get("wolt", [""])[0])})
+        if path == "/api/board":  # a lodge phone: one wolt's board page (the host only)
+            if not lodge_page() or email != host():
+                return reply(404, {"error": "not found"})
+            html = wolt_board(q.get("wolt", [""])[0])
+            return reply(200, {"html": html}) if html is not None else reply(404, {"error": "no board"})
         if path == "/api/page":  # a page someone opens: its HTML and its changes (see /lodge/page)
             view = page_view(q.get("id", [""])[0], after, int(q.get("v", ["0"])[0] or 0))
             return reply(200, view) if view else reply(404, {"error": "there's no such page"})
@@ -1932,7 +2106,9 @@ def for_person(req, email):
             stands = lambda w: "paused" if here[w]["paused"] else "in" if w == main or WHO_DEFAULT == "in" or tagged({"text": text}, w) else "paused"
             if any(st != stands(w) and not may_switch(email, w) for w, st in who.items()):
                 return reply(403, {"error": "only the room's host, or the agent's own keeper, can do that"})
-            return reply(200, append(who=who, kind="human", email=email, text=text, **spot,
+            ins = [w for w, st in who.items() if st == "in"]
+            grouped = ins if lodge_page() and email == host() and len(ins) >= 2 and data.get("group") is True else None
+            return reply(200, append(who=who, group=grouped, kind="human", email=email, text=text, **spot,
                                      **({"cid": cid} if named else {}), **({"title": named_as} if named_as else {})))
     if path == "/api/voice":
         where = thread_of(q.get("thread", [""])[0])
@@ -2162,9 +2338,9 @@ def main():
             sys.exit(f"room.py can't find the room's rules (shellphone/core.py): {exc}. Run it from a complete checkout of shellphone "
                      "(room.py with the shellphone folder next to it), or use the installed package (uvx shellphone).")
         print(f"shellphone room on http://127.0.0.1:{a.port}" + (" (dev: pick who you are with ?as=EMAIL)" if DEV else ""), flush=True)
-        if os.environ.get("SHELLPHONE_LODGE") and DEV:
+        if lodge_phone() and DEV:
             sys.exit("SHELLPHONE_LODGE is set: --dev (pick who you are with ?as=) is off for a lodge phone.")
-        if os.environ.get("SHELLPHONE_LODGE") and not (ACCESS_TEAM and ACCESS_AUD):  # a lodge phone holds your wolts: no login check, no room
+        if lodge_phone() and not (ACCESS_TEAM and ACCESS_AUD):  # a lodge phone holds your wolts: no login check, no room
             sys.exit("SHELLPHONE_LODGE is set, so this room opens only behind Cloudflare Access: set SHELLPHONE_ACCESS_TEAM and "
                      "SHELLPHONE_ACCESS_AUD (the team domain and the Access app's AUD tag).")
         if not DEV and not (ACCESS_TEAM and ACCESS_AUD):

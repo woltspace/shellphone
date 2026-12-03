@@ -3,8 +3,8 @@ import io, json, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import setup  # noqa: E402
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
+from lodgephone import cli as setup  # noqa: E402
 
 AUD = "a" * 64
 
@@ -84,6 +84,70 @@ class PickOwner(unittest.TestCase):
         with mock.patch("sys.stdin.isatty", return_value=False), self.assertRaises(SystemExit) as stop:
             setup.pick_owner(["a@example.com", "b@example.com"])
         self.assertIn("--owner", str(stop.exception.code))
+
+
+class Relaunch(unittest.TestCase):
+    def app(self, start):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        Path(d.name, "woltspace.json").write_text(json.dumps({"name": "lodgephone", "port": 4123, "keeper": "softie", "start": start}))
+        return Path(d.name)
+
+    def lodge(self, stops=True):
+        """A lodge with the phone running: its calls are kept, and a stop works or doesn't."""
+        state, calls = {"running": True}, []
+
+        def fake(method, path, body=None):
+            calls.append((method, path))
+            if path.endswith("/stop") and stops:
+                state["running"] = False
+            if path.endswith("/start"):
+                state["running"] = True
+            return [{"name": "lodgephone", "running": state["running"]}] if path == "/apps" else {}
+        patch = mock.patch.object(setup, "lodge", fake)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return calls
+
+    def test_a_package_phone_runs_the_version_asked_for_and_keeps_the_rest(self):
+        app, calls = self.app(setup.launcher("lodgephone==0.0.1")), self.lodge()
+        self.assertEqual(setup.phone_kind(app), "package")
+        self.assertFalse(setup.relaunch(app, "lodgephone==0.0.1"))  # the same one: nothing to restart
+        self.assertEqual(calls, [])
+        self.assertTrue(setup.relaunch(app, "lodgephone==0.0.2"))
+        self.assertIn(("POST", "/apps/lodgephone/stop"), calls)  # stopped before the manifest names the new version
+        got = json.loads((app / "woltspace.json").read_text())
+        self.assertEqual(got, {"name": "lodgephone", "port": 4123, "keeper": "softie", "start": "uvx --from lodgephone==0.0.2 lodgephone serve --port $PORT"})
+        setup.finish(mock.Mock(url=""), app)
+        self.assertEqual(calls[-1], ("POST", "/apps/lodgephone/start"))
+
+    def test_a_phone_that_wont_stop_keeps_its_old_version_and_the_next_run_tries_again(self):
+        app, calls = self.app(setup.launcher("lodgephone==0.0.1")), self.lodge(stops=False)
+        for _ in range(2):  # the second run is not fooled by anything the first one left behind
+            calls.clear()
+            with self.assertRaises(SystemExit):
+                setup.relaunch(app, "lodgephone==0.0.2")
+            self.assertIn(("POST", "/apps/lodgephone/stop"), calls)
+            self.assertIn("lodgephone==0.0.1", json.loads((app / "woltspace.json").read_text())["start"])
+
+    def test_a_clone_and_another_app_are_told_apart(self):
+        self.assertEqual(setup.phone_kind(self.app("SHELLPHONE_LODGE=1 uv run python room.py serve --port $PORT")), "clone")
+        self.assertEqual(setup.phone_kind(self.app("npm start")), "")
+
+
+class ShippedManifest(unittest.TestCase):
+    def test_the_file_in_the_repo_is_the_app_up_makes(self):
+        shipped = json.loads((Path(__file__).parent / "woltspace.json").read_text())
+        self.assertEqual(shipped, setup.manifest(shipped["port"], "lodgephone", "set-me"))
+        self.assertEqual(setup.phone_kind(Path(__file__).parent), "package")  # `up` then treats a copied-in folder as its own
+
+    def test_a_phone_nobody_set_up_says_what_to_run_and_stays_closed(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", {}, clear=False) as env, mock.patch("os.getcwd", return_value=d), mock.patch.object(setup.Path, "cwd", return_value=Path(d)):
+            for k in ("SHELLPHONE_ACCESS_TEAM", "SHELLPHONE_ACCESS_AUD"):
+                env.pop(k, None)
+            with mock.patch.object(setup.Path, "exists", return_value=False), self.assertRaises(SystemExit) as stop:
+                setup.room(["serve", "--port", "1"])
+        self.assertIn("uvx lodgephone up", str(stop.exception))
 
 
 if __name__ == "__main__":

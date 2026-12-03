@@ -19,7 +19,7 @@ import { AddAgentSheet } from "./AddAgent";
 import { ThreadWho } from "./ThreadWho";
 import { NewChatSheet, ToSheet } from "./NewChat";
 import { Home, chatsByWolt } from "./Home";
-import { StatusBoard, StatusLine, type Event as StatusEvent } from "./Status";
+import { StatusBoard, StatusLine, WoltBoard, type Event as StatusEvent } from "./Status";
 import { InboxSheet, ThreadFooter, chatRows, threadColor, threadTitle, threadWallpaper, ThreadHat, nameChats, named, useChatsHome, unread, rootFresh, useSeen } from "./Threads";
 import { Menu } from "./Menu";
 import { PageViewer } from "./Page";
@@ -601,7 +601,7 @@ export function App() {
   const [micBlocked, setMicBlocked] = useState(false);  // the phone said no to the mic: offer to ask again, or reload
   const [viewing, setViewing] = useState<{ urls: string[]; names?: string[]; at: number } | null>(null);
   const [paging, setPaging] = useState("");  // the page open full screen, by id
-  const [board, setBoard] = useState<{ wolt: string; thread: string; history: StatusEvent[] | null } | null>(null);  // a lodge phone: a wolt's board, open
+  const [board, setBoard] = useState<{ wolt: string; thread: string; history: StatusEvent[] | null; plain?: boolean } | null>(null);  // a lodge phone: a wolt's board, open (plain: its words and history, not its page)
   // the desk: on a wide screen, your wolts' terminals beside the chat (Desk.tsx). Remembered on this computer.
   const wide = typeof window !== "undefined" && window.matchMedia("(min-width: 1100px)").matches;
   const DESK_BUTTON = false;  // the terminals' button is hidden while the desk is experimental; the desk itself still works (localStorage "desk")
@@ -694,7 +694,7 @@ export function App() {
   const roots = main.filter((m) => replies.has(m.id) || (chatsHome && (m.kind === "human" || m.kind === "wolt")));
   const lobbyList = chatsHome ? main.filter((m) => !roots.includes(m)) : main;
   const [only, setOnly] = useState("");  // a lodge phone: the new chat is a DM with this wolt
-  const homeView = state.layout ? <Home layout={state.layout} state={state} ctx={ctx} chats={chatsByWolt(roots, replies, state, seen)} onOpen={open}
+  const homeView = state.lodge && state.layout ? <Home layout={state.layout} state={state} ctx={ctx} chats={chatsByWolt(roots, replies, state, seen)} onOpen={open}
     strip={<WoltStrip inline left only={state.active} state={state} person={person} open onClose={() => {}} onPick={setWho} />}
     onWolt={(w) => { const dm = chatsByWolt(roots, replies, state, seen).find((c) => c.wolt === w); if (dm) open(dm.id); else { setOnly(w); setStarting(true); } }} /> : null;
   // a chat you just started opens under the name your phone gave it, then follows it to the room's own id
@@ -803,7 +803,7 @@ export function App() {
   const where = (t?: string) => (t ? `&thread=${t}` : "");
   const stick = () => (thread ? stickThread : stickMain).current();
   // A voice note waits on this phone until the room has it. If it doesn't get there, it stays with "Tap to send again".
-  type Typed = { cid: string; text: string; thread?: string; title?: string; who?: Record<string, "in" | "paused"> };
+  type Typed = { cid: string; text: string; thread?: string; title?: string; who?: Record<string, "in" | "paused">; group?: boolean };
   const outgoing = useRef(new Map<string, Outgoing | Typed>());
   // A voice note shows as sent the moment you tap send; the room's copy takes its place under the same id once the
   // words are written down. The recording joins it a moment later, when the phone has handed it over.
@@ -913,7 +913,7 @@ export function App() {
   async function sendTyped(o: Typed) {
     outgoing.current.set(o.cid, o);
     shown(o.cid, { pending: true, failed: false });
-    settle(o.cid, await send("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: o.text, cid: o.cid, ...(o.thread ? { thread: o.thread } : {}), ...(o.title ? { title: o.title } : {}), ...(o.who ? { who: o.who } : {}) }) }));
+    settle(o.cid, await send("/api/messages", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: o.text, cid: o.cid, ...(o.thread ? { thread: o.thread } : {}), ...(o.title ? { title: o.title } : {}), ...(o.who ? { who: o.who } : {}), ...(o.group ? { group: true } : {}) }) }));
   }
 
   // a lodge phone: a session picked on a wolt's card. The connector asks the lodge to move the wolt's chat there
@@ -935,8 +935,10 @@ export function App() {
     // every agent's place in it, as chosen, so the chat starts with exactly that audience (the room asks permission
     // only for a real change from where an agent already stands)
     const who: Record<string, "in" | "paused"> = {};
-    for (const w of state.members.wolts) who[w.wolt] = agents[w.wolt] ? "in" : "paused";
-    const o: Typed = { cid: "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), text: t, ...(title ? { title } : {}), ...(Object.keys(who).length ? { who } : {}) };
+    for (const w of Object.keys(agents)) if (agents[w]) who[w] = "in";  // in the order picked: the first one leads a group
+    for (const w of state.members.wolts) if (!(w.wolt in who)) who[w.wolt] = agents[w.wolt] ? "in" : "paused";
+    const group = !!state.lodge && Object.values(agents).filter(Boolean).length >= 2;  // a lodge phone: you + several wolts
+    const o: Typed = { cid: "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), text: t, ...(title ? { title } : {}), ...(Object.keys(who).length ? { who } : {}), ...(group ? { group: true } : {}) };
     setMsgs((m) => [...m, { id: o.cid, cid: o.cid, n: after.current + 0.9, at: Date.now() / 1000, kind: "human", email: state.me, text: t, pending: true, ...(title ? { title } : {}) }]);
     setThread(o.cid);
     await sendTyped(o);
@@ -957,7 +959,7 @@ export function App() {
     const list = root ? [root, ...(replies.get(thread) || [])] : [];
     return { w: chatsByWolt(root ? [root] : [], replies, state, seen)[0]?.wolt || "", ses: list.filter((m) => m.meta?.session).at(-1)?.meta?.session || "", term: list.filter((m) => m.terminal).at(-1)?.terminal };
   };
-  const composer = <Composer key={thread || "main"} draft={thread || "main"} wolts={state.members.wolts} people={state.members.people} working={state.working || {}} host={state.host} me={state.me} onText={text} onFiles={files} onMic={mic} lodge={!!state.layout} onTray={state.layout && thread ? () => setTray(true) : undefined} placeholder={thread ? (chatsHome ? "$ message this chat" : "$ reply in thread") : chatsHome && !lobby ? "$ start a new chat…" : undefined} />;
+  const composer = <Composer key={thread || "main"} draft={thread || "main"} wolts={state.members.wolts} people={state.members.people} working={state.working || {}} host={state.host} me={state.me} onText={text} onFiles={files} onMic={mic} lodge={!!state.lodge} onTray={state.lodge && thread && !state.groups?.[thread] ? () => setTray(true) : undefined} placeholder={thread ? (chatsHome ? "$ message this chat" : "$ reply in thread") : chatsHome && !lobby ? "$ start a new chat…" : undefined} />;
   // on the desk: the wolts of the open thread (or every wolt that isn't paused, in the main chat)
   const deskWolts = state.members.wolts.filter((w) => !w.paused && (!thread || !state.who || (state.main === w.wolt && state.who[thread]?.[w.wolt] !== "paused") || state.who[thread]?.[w.wolt] === "in"));
   // the chats on the left and the open chat docked beside them, on a computer screen (not beside the desk: that column is narrow)
@@ -996,16 +998,11 @@ export function App() {
       setBoard((b) => b && b.wolt === wolt ? { ...b, history: [...(d.history || []), ...you].sort((p: StatusEvent, q: StatusEvent) => q.at - p.at) } : b);
     });
   };
-  const solo = !!state.layout;  // a lodge phone: every chat is you and one wolt, so no members, switches or side panel
+  const solo = !!state.lodge;  // a lodge phone: every chat is you and one wolt, so no members, switches or side panel
   const chatSheet = (docked: boolean) => (
 <ThreadSheet key={thread} docked={docked} side={docked && !solo ? (roomy ? { on: sideOn, flip: () => setSide(!sideOn) } : { on: phoneSide, flip: () => setPhoneSide(!phoneSide) }) : undefined} back={docked && !roomy} startFull={chatsHome} chat={chatsHome} name={threadTitle(root)} onRename={guestMe ? undefined : (n) => renameChat(thread, n)} color={threadColor(thread)} wallpaper={docked ? undefined : threadWallpaper(thread)} title={<><ThreadHat id={thread} className="w-5 h-5 mr-1.5" />{threadTitle(root)}</>} count={(replies.get(thread) || []).length} close={() => { const was = thread; setThread((t) => (t === was ? "" : t)); }}
         sub={solo ? (() => { const list = root ? [root, ...(replies.get(thread) || [])] : [], w = chatsByWolt(root ? [root] : [], replies, state, seen)[0]?.wolt, st = w ? state.status?.[w] : undefined;
-          // which session of the wolt this chat talks to now: the one its connector last named (a /new or a switch moves it)
-          const ses = list.filter((m) => m.meta?.session).at(-1)?.meta?.session || "", short = w ? ses.replace(`${w}-`, "").replace(/-[0-9a-f]{6}$/, "") : ses;
-          const line = st && w ? <StatusLine key={w} wolt={w} status={st} lastAt={list.filter((m) => m.kind === "wolt").at(-1)?.at} answer={(text) => sayIn(thread, text)} onBoard={() => openBoard(w)} /> : undefined;
-          const term = list.filter((m) => m.terminal).at(-1)?.terminal;
-          return line || short ? <>{line}{w && <button type="button" onClick={() => setSessions({ wolt: w, current: ses, terminal: term })} title={ses}
-            className="block max-w-full p-0 border-0 bg-transparent text-left text-[11px] font-mono text-dim truncate cursor-pointer active:opacity-60">session: {short || "the lodge's pick"} ▾</button>}</> : undefined; })() : undefined}
+          return st && w ? <StatusLine key={w} wolt={w} status={st} lastAt={list.filter((m) => m.kind === "wolt").at(-1)?.at} answer={(text) => sayIn(thread, text)} onBoard={() => openBoard(w)} /> : undefined; })() : undefined}
         extra={solo ? undefined : humansSwitch} who={solo ? undefined : <><ThreadWho thread={thread} list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={ctx}
           room={state.who ? state.who[thread] || {} : undefined} fallback={state.who_default} host={state.host} main={state.main} /></>}>
         <Feed list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={docked ? { ...ctx, rows: true } : ctx} working={state.working || {}} away={state.unreachable} divider={chatsHome ? undefined : (replies.get(thread) || []).length} stick={stickThread} place={thread} humans={humansOn} flip={flipFeed} />
@@ -1103,7 +1100,7 @@ export function App() {
       {/* An app on the home screen can lose the mic and never ask again until it starts over. A tap asks again;
           if the phone still says no, reloading starts the page over, which brings its question back without quitting the app. */}
       {who && <Profile who={who} state={state} person={person} msgs={msgs} onPick={setWho} onClose={() => setWho("")}
-        onSession={state.layout ? (wolt, name) => { setWho(""); talkTo(wolt, name); } : undefined}
+        onSession={state.lodge ? (wolt, name) => { setWho(""); talkTo(wolt, name); } : undefined}
         onOpen={(t) => { setWho(""); setStrip(false); setLobby(false); setThread(t); }} />}
       {micBlocked && <div role="alert" className="absolute inset-x-3 bottom-[calc(76px+env(safe-area-inset-bottom))] z-[1600] max-w-[480px] mx-auto rounded-xl border-2 border-acc bg-panel p-3 shadow-[0_4px_14px_#18100a33]">
         <div className="font-mono text-[13px] font-semibold text-acc">The mic isn't allowed right now</div>
@@ -1115,8 +1112,12 @@ export function App() {
         </div>
       </div>}
       {viewing && <Viewer urls={viewing.urls} names={viewing.names} at={viewing.at} close={() => setViewing(null)} />}
-      {board && state.status?.[board.wolt] && <StatusBoard wolt={board.wolt} face={woltFace(board.wolt, state.members.wolts.find((x) => x.wolt === board.wolt)?.creature)} status={state.status[board.wolt]}
-        history={board.history} answer={(text) => sayIn(board.thread, text)} close={() => setBoard(null)} />}
+      {board && state.status?.[board.wolt] && (state.status[board.wolt].board && !board.plain
+        ? <WoltBoard wolt={board.wolt} face={woltFace(board.wolt, state.members.wolts.find((x) => x.wolt === board.wolt)?.creature)}
+            answer={(text) => sayIn(board.thread, text)} close={() => setBoard(null)} fallback={() => setBoard({ ...board, plain: true })} />
+        : <StatusBoard wolt={board.wolt} face={woltFace(board.wolt, state.members.wolts.find((x) => x.wolt === board.wolt)?.creature)} status={state.status[board.wolt]}
+            history={board.history} answer={(text) => sayIn(board.thread, text)} historyOnly={!!state.status[board.wolt].board}
+            close={() => state.status?.[board.wolt]?.board ? setBoard({ ...board, plain: false }) : setBoard(null)} />)}
       {paging && <PageViewer key={paging} id={paging} mark={state.pages?.[paging]} ctx={ctx} close={() => setPaging("")} />}
     </div>
   );

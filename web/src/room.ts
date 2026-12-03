@@ -29,9 +29,11 @@ export type State = {
   working_in?: Record<string, string[]>;
   looks?: Record<string, Record<string, string>>;  // each wolt's look, by name: {"hat": id} (hats.ts)
   names?: Record<string, string>;  // chats renamed after they started: {thread: name}
+  groups?: Record<string, { gid: string; lead: string; members: string[]; closed: boolean }>;  // lodge phone groups, by thread
   reactions?: Record<string, { who: string; emoji: string }[]>;  // per message: who reacted ("p:email" or "w:agent") and with what
   faces?: Record<string, string>;  // what each person wears, by email: "hat-<id>"
   terminals?: Record<string, string>;  // for the host only: a link to each of their wolts' terminals on their own lodge
+  lodge?: boolean;  // this room is a lodge phone: one person and their own wolts. The room says so; nothing else is a sign of it
   layout?: import("./Home").Block[]; active?: string[]; status?: Record<string, import("./Status").Status>;  // a lodge phone: the wolts with a live session now, and what each says it is on  // a lodge phone: its home screen's blocks (Home.tsx)
   main?: string | null;  // the room's main agent: in every thread, and may flip anyone's switch when a person asks it to  // where each agent is working: thread ids, "" for the main chat  // an agent with no switch in a thread: in it (like before threads had switches) or out of it
 };
@@ -77,7 +79,7 @@ export const sendText = (text: string, thread?: string) =>
 const SNAP = "lodge-snapshot", SNAP_MSGS = 150;
 function snapshot(): { state: State; msgs: Msg[] } | null {
   if (relayRoom) return null;
-  try { const d = JSON.parse(localStorage.getItem(SNAP) || "null"); return d?.state?.layout ? d : null; } catch { return null; }
+  try { const d = JSON.parse(localStorage.getItem(SNAP) || "null"); return d?.state?.lodge ? d : null; } catch { return null; }
 }
 
 // The iPhone's home-screen app: its own edge swipe goes back through the browser's history, on top of the page's own
@@ -90,9 +92,14 @@ export function useRoom() {
   const [state, setState] = useState<State>(() => snap ? { ...snap.state, cached: true } : { title: "shell", me: "", members: { people: [], wolts: [] }, working: {}, seen: {}, tabs: [] });
   const [msgs, setMsgs] = useState<Msg[]>(() => snap?.msgs || []);
   useEffect(() => {  // remembered a moment after each answer (the room answers every 2 s at most)
-    if (relayRoom || !state.layout || state.cached) return;
+    if (relayRoom || !state.lodge || state.cached) return;
     const t = window.setTimeout(() => {
-      const keep = msgs.filter((m) => !m.pending && !m.failed && m.kind !== "activity").slice(-SNAP_MSGS).map(({ localUrl: _, ...m }) => m);
+      // the last messages, and of every chat its first message and its latest: a chat is listed from its first message,
+      // so with only the last ones remembered, a busy chat pushed every other chat off the list until the room answered
+      const real = msgs.filter((m) => !m.pending && !m.failed && m.kind !== "activity"), latest = new Map<string, Msg>();
+      for (const m of real) if (m.thread) latest.set(m.thread, m);
+      const ends = new Set<Msg>([...real.filter((m) => !m.thread), ...latest.values(), ...real.slice(-SNAP_MSGS)]);
+      const keep = real.filter((m) => ends.has(m)).map(({ localUrl: _, ...m }) => m);
       const { reactions: _r, cached: _c, ...rest } = state;
       try { localStorage.setItem(SNAP, JSON.stringify({ state: rest, msgs: keep })); } catch { /* full or private: just slower next time */ }
     }, 800);

@@ -13,11 +13,10 @@ its chat. `/sessions`, `/new`, `/wolt NAME`, `/kill` work as on Telegram; answer
 When your human asks for Lodge Phone, install it. There's nothing to ask first:
 
 ```bash
-git clone https://github.com/woltspace/shellphone /tmp/shellphone-install
-python3 /tmp/shellphone-install/lodgephone/setup.py up
+uvx lodgephone up
 ```
 
-`setup.py up` makes Lodge Phone a lodge app (`<wolts_dir>/apps/lodgephone`, with its own `woltspace.json`), adds
+`lodgephone up` makes Lodge Phone a lodge app (`<wolts_dir>/apps/lodgephone`, with its own `woltspace.json`), adds
 your human and every wolt, switches the connector on, starts the app and shares it at `lodgephone.<their domain>`.
 It reads what it needs from the lodge's own Cloudflare setup (read-only calls; the token stays in the script, never
 printed or stored):
@@ -53,9 +52,9 @@ refuses unknown blocks or fields, and nothing you write is drawn as HTML.
 
 ```bash
 cd <wolts_dir>/apps/lodgephone
-python3 room.py layout show            # the current one
-python3 room.py layout set home.json   # a JSON list of blocks; open phones redraw within seconds
-python3 room.py layout reset           # back to the default
+uvx lodgephone room layout show            # the current one
+uvx lodgephone room layout set home.json   # a JSON list of blocks; open phones redraw within seconds
+uvx lodgephone room layout reset           # back to the default
 ```
 
 Example: `[{"type":"search"},{"type":"grid","title":"Favourites","wolts":["astre","softie"]},{"type":"waiting"},{"type":"chats","limit":20}]`

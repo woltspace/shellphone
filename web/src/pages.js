@@ -22,6 +22,7 @@ window.shellphone = (() => {
     if (d.type === "init" || d.type === "changes") for (const c of d.changes) if (c.n > seen) { seen = c.n; all.push(c); on(c, all); }
   });
   const api = { me: null, changes: all, change: (op) => parent.postMessage({ shellphone: 1, type: "change", op }, "*"),
+                say: (text) => parent.postMessage({ shellphone: 1, type: "say", text: String(text) }, "*"),
                 onChange: (fn) => { on = fn; all.forEach((c) => fn(c, all)); } };
   addEventListener("DOMContentLoaded", () => parent.postMessage({ shellphone: 1, type: "ready" }, "*"));
   return api;
@@ -33,6 +34,18 @@ window.shellphone = (() => {
 const LINKS = `<script>addEventListener("click",(e)=>{const a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a)return;`
   + `let u;try{u=new URL(a.getAttribute("href"),"https://x.invalid/")}catch(_){return}if(u.protocol!=="https:"||u.hostname==="x.invalid")return;`
   + `e.preventDefault();parent.postMessage({shellphone:1,type:"link",url:u.href},"*")},true);</script>`;
+
+// A wolt's board can offer an answer to tap: any element with data-say="the words". The app shows the words and sends
+// them into the chat only when you tap Send. A page can never say anything for you by itself.
+const SAYS = `<script>addEventListener("click",(e)=>{const b=e.target&&e.target.closest&&e.target.closest("[data-say]");if(!b)return;`
+  + `e.preventDefault();parent.postMessage({shellphone:1,type:"say",text:String(b.getAttribute("data-say"))},"*")},true);</script>`;
+
+// the words a board asks to send, or "" when they aren't sendable: plain text of a sane length
+export function sayOf(d) {
+  if (!d || d.type !== "say" || typeof d.text !== "string") return "";
+  const text = d.text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim();
+  return text && text.length <= 500 ? text : "";
+}
 
 // the address a page asks to open, or "" when it isn't one: https only, of a sane length
 export function linkOf(d) {
@@ -49,7 +62,7 @@ const TOLD = `<script>(()=>{const api=window.shellphone;let told=false;Object.de
 export function sealed(html, inline = false) {
   const body = String(html || "").replace(/^﻿?\s*<!doctype[^>]*>/i, "");  // ours goes first, or the page is drawn in quirks mode
   return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}">`
-    + `${LOCK}<meta name="viewport" content="width=device-width,initial-scale=1">${HELPER}${LINKS}${inline ? TOLD : ""}${body}`;
+    + `${LOCK}<meta name="viewport" content="width=device-width,initial-scale=1">${HELPER}${LINKS}${SAYS}${inline ? TOLD : ""}${body}`;
 }
 
 export function after(have, got) {

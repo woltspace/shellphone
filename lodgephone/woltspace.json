@@ -1,0 +1,10 @@
+{
+  "name": "lodgephone",
+  "description": "Lodge Phone: your wolts, one chat each",
+  "stack": "python",
+  "port": 4391,
+  "start": "uvx --from lodgephone lodgephone serve --port $PORT",
+  "keeper": "set-me",
+  "source": "https://github.com/woltspace/shellphone/tree/main/lodgephone",
+  "public": true
+}

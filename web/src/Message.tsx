@@ -154,10 +154,21 @@ function SessionNote({ m }: { m: Msg }) {
   </div>;
 }
 
+// a lodge phone: this line came from another session of the wolt than the one this chat talks to. Said on the line,
+// because an answer typed under it goes to the chat's session, not to the one that wrote this
+function OtherSession({ m }: { m: Msg }) {
+  const ses = m.meta?.from || "", short = m.wolt ? ses.replace(`${m.wolt}-`, "").replace(/-[0-9a-f]{6}$/, "") : ses;
+  // the chat's own session isn't known yet (the lodge hasn't said): then only who wrote this, no claim about a reply
+  if (!m.meta?.session) return null;  // the chat's own session isn't known: the bubble names who wrote it, nothing more to say
+  return <div title={ses} className="mt-1 font-mono text-[10.5px] text-dim">another session ({short}) · your reply goes to this chat's session</div>;
+}
+
 export function Message({ m, ctx, firstOfRun, footer, wallpaper }: { m: Msg; ctx: Ctx; firstOfRun: boolean; footer?: ReactNode; wallpaper?: CSSProperties }) {
   if (m.kind === "activity" && m.activity) return <Activity m={m} ctx={ctx} />;
   if (m.kind === "wolt" && m.meta?.note) return <SessionNote m={m} />;
   const human = m.kind === "human", mine = human && m.email === ctx.me;
+  // a lodge phone: which session of the wolt wrote this, small, beside the time (its full name on hover or in Info)
+  const wrote = !human ? m.meta?.from || m.meta?.session || "" : "", wroteShort = m.wolt ? wrote.replace(`${m.wolt}-`, "").replace(/-[0-9a-f]{6}$/, "") : wrote;
   const owner = human ? m.email : m.owner, who = ctx.person(owner);
   const name = human ? who.name : `${m.wolt} · ${owner === ctx.me ? "yours" : who.name + "'s"}`;
   const avatar = human ? personAvatar(who.name, who.color, worn.people[m.email!]) : woltFace(m.wolt, m.creature);
@@ -184,12 +195,14 @@ export function Message({ m, ctx, firstOfRun, footer, wallpaper }: { m: Msg; ctx
           {m.pending && m.files?.length && !m.audio ? <div className="h-5 leading-5 mb-1 text-xs text-dim flex items-center gap-1.5 animate-[pulse-soft_1.4s_ease-in-out_infinite]"><i className="w-[11px] h-[11px] border-2 border-line border-t-acc rounded-full animate-spin" />{m.progress || "sending"}</div> : null}
           {m.audio ? <div className="min-w-[260px]"><Voice m={m} ctx={ctx} /></div> : m.text ? <div className="text-[14.5px] leading-[1.45] whitespace-pre-wrap break-words [overflow-wrap:anywhere]"><Words text={m.text} ctx={ctx} /></div> : null}
           {m.failed && !m.audio && <Unsent m={m} ctx={ctx} />}
+          {m.meta?.from && <OtherSession m={m} />}
           <Card msg={m} all={ctx.all} />
           {m.page && <PageInline m={m} ctx={ctx} />}
           {!human && ctx.showTerminal && <button type="button" data-tap onClick={(e) => { e.stopPropagation(); ctx.showTerminal!(m.wolt!); }}
             className="mt-1 inline-flex items-center gap-1 rounded-md border px-1.5 py-px font-mono text-[11px] cursor-pointer bg-transparent"
             style={{ color: voice, borderColor: mix(voice, "#ffffff", 0.6) }}>▸ {m.wolt}'s terminal</button>}
           <div className="flex justify-end items-center gap-1 -mb-0.5 font-mono text-[10px] text-dim">
+            {wroteShort && <span title={wrote} className="truncate max-w-[60%]">{wroteShort} ·</span>}
             {time(m.at)}
             {readers.length > 0 && <span className="inline-flex gap-px" title={"Read by " + readers.join(", ")}>
               {readers.map((r) => { const w = ctx.wolts.find((x) => x.wolt === r); return <img key={r} alt={r} className="pixel w-[15px] h-[15px]" src={woltFace(r, w?.creature)} />; })}</span>}
@@ -213,12 +226,14 @@ export function Message({ m, ctx, firstOfRun, footer, wallpaper }: { m: Msg; ctx
         {m.files?.length ? relayRoom ? <div className="font-mono text-xs text-dim mb-1">[{m.files.length === 1 ? "a file" : m.files.length + " files"}, not shown in this room yet]</div> : <Files m={m} ctx={ctx} /> : null}
         {m.audio ? <Voice m={m} ctx={ctx} /> : m.text ? <div className="text-[15px] leading-snug whitespace-pre-wrap break-words [overflow-wrap:anywhere]"><Words text={m.text} ctx={ctx} /></div> : null}
         {m.failed && !m.audio && <Unsent m={m} ctx={ctx} />}
-        <Card msg={m} all={ctx.all} />
+        {m.meta?.from && <OtherSession m={m} />}
+          <Card msg={m} all={ctx.all} />
         {m.page && <PageInline m={m} ctx={ctx} />}
         {!human && ctx.showTerminal && <button type="button" data-tap onClick={(e) => { e.stopPropagation(); ctx.showTerminal!(m.wolt!); }}
           className="mt-1 inline-flex items-center gap-1 rounded-md border px-1.5 py-px font-mono text-[11px] cursor-pointer bg-transparent"
           style={{ color: woltColor(m.wolt, ctx.wolts), borderColor: mix(woltColor(m.wolt, ctx.wolts), "#ffffff", 0.6) }}>▸ {m.wolt}'s terminal</button>}
         <div className="flex justify-end items-center gap-1 mt-0.5 font-mono text-[10px] text-dim">
+          {wroteShort && <span title={wrote} className="truncate max-w-[60%]">{wroteShort} ·</span>}
           {time(m.at)}
           {readers.length > 0 && <span className="inline-flex gap-px" title={"Read by " + readers.join(", ")}>
             {readers.map((r) => { const w = ctx.wolts.find((x) => x.wolt === r); return <img key={r} alt={r} className="pixel w-[15px] h-[15px]" src={woltFace(r, w?.creature)} />; })}

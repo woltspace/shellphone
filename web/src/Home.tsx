@@ -8,7 +8,7 @@ import type { Msg, State } from "./room";
 import { rootFresh } from "./Threads";
 
 export type Block = { type: "strip" | "search" | "waiting" | "working" | "grid" | "chats"; title?: string; wolts?: string[]; limit?: number };
-type Chat = { id: string; root: Msg; last: Msg; wolt: string; fresh: boolean };
+type Chat = { id: string; root: Msg; last: Msg; wolt: string; fresh: boolean; group?: string[] };
 
 const ago = (t: number) => {
   const s = Date.now() / 1000 - t;
@@ -21,6 +21,13 @@ export function chatsByWolt(roots: Msg[], replies: Map<string, Msg[]>, state: St
   const out: Chat[] = [];
   for (const r of roots) {
     const list = [r, ...(replies.get(r.id) || [])], last = list.at(-1)!;
+    const g = state.groups?.[r.id];
+    if (g) {  // a lodge phone group: you + several wolts; never any one wolt's chat
+      const list2 = [r, ...(replies.get(r.id) || [])], last2 = list2.at(-1)!;
+      const mine2 = (m: Msg) => m.kind === "human" && m.email === state.me;
+      out.push({ id: r.id, root: r, last: last2, wolt: "", group: g.members, fresh: list2.some((m) => m.n > (seen[r.id] || 0) && !mine2(m)) || rootFresh(r, seen, state.me) });
+      continue;
+    }
     let wolt = r.kind === "wolt" ? r.wolt || "" : "";
     if (!wolt) {
       const inThere = Object.entries(state.who?.[r.id] || {}).filter(([, s]) => s === "in").map(([w]) => w);
@@ -43,7 +50,7 @@ export function Home({ layout, state, ctx, chats, strip, onWolt, onOpen }: {
   // most recently talked to first, then the rest by name
   const recent = useMemo(() => {
     const at = new Map<string, number>();
-    for (const c of chats) if (!at.has(c.wolt)) at.set(c.wolt, c.last.at);
+    for (const c of chats) if (c.wolt && !at.has(c.wolt)) at.set(c.wolt, c.last.at);
     return [...wolts].sort((a, b) => (at.get(b.wolt) || 0) - (at.get(a.wolt) || 0) || a.wolt.localeCompare(b.wolt)).map((w) => w.wolt);
   }, [chats, wolts]);
   const working = (w: string) => !!state.working?.[w];
@@ -53,13 +60,16 @@ export function Home({ layout, state, ctx, chats, strip, onWolt, onOpen }: {
   const sec = (t?: string) => t ? <div className="px-4 pt-4 pb-1.5 font-mono font-semibold text-[11px] tracking-[.08em] uppercase text-dim">{t}</div> : null;
   const row = (c: Chat, note?: string) => <button key={c.id} type="button" onClick={() => onOpen(c.id)}
     className="w-full flex items-center gap-3 px-4 py-2.5 border-0 border-b border-line bg-transparent text-left cursor-pointer active:bg-[#18100a0d]">
-    {face(c.wolt, working(c.wolt) ? "work" : undefined)}
+    {c.group ? <span className="relative flex-none w-12 h-12">{c.group.slice(0, 3).map((w, i) => <img key={w} src={woltFace(w)} alt=""
+        className={`pixel absolute w-8 h-8 rounded-full bg-paper ring-2 ring-paper ${["left-0 top-0", "right-0 top-2", "left-2 bottom-0"][i]}`} />)}</span>
+      : face(c.wolt, working(c.wolt) ? "work" : undefined)}
     <span className="flex-1 min-w-0">
-      <span className="flex items-baseline gap-2"><b className="font-mono text-[15px] truncate" style={{ color: woltColor(c.wolt, ctx.wolts) }}>{c.wolt}</b>
+      <span className="flex items-baseline gap-2">{c.group ? <b className="font-mono text-[15px] truncate">{c.group.join(", ")}</b>
+        : <b className="font-mono text-[15px] truncate" style={{ color: woltColor(c.wolt, ctx.wolts) }}>{c.wolt}</b>}
         <small className="ml-auto flex-none text-dim text-[12px]">{ago(c.last.at)}</small></span>
       <span className={`block truncate text-[14px] ${c.fresh ? "text-ink font-medium" : "text-dim"}`}>
-        {note ? <span className="text-[#b9800f]">{note} · </span> : working(c.wolt) ? <span className="text-[#2f9e5b]">working · </span> : null}
-        {c.last.kind === "human" ? "You: " : ""}{preview(c.last)}</span>
+        {note ? <span className="text-[#b9800f]">{note} · </span> : c.wolt && working(c.wolt) ? <span className="text-[#2f9e5b]">working · </span> : null}
+        {c.last.kind === "human" ? "You: " : c.group && c.last.kind === "wolt" ? c.last.wolt + ": " : ""}{preview(c.last)}</span>
     </span>
     {c.fresh && <span className="flex-none w-2.5 h-2.5 rounded-full bg-acc" />}
   </button>;
