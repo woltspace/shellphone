@@ -135,5 +135,20 @@ class Relaunch(unittest.TestCase):
         self.assertEqual(setup.phone_kind(self.app("npm start")), "")
 
 
+class ShippedManifest(unittest.TestCase):
+    def test_the_file_in_the_repo_is_the_app_up_makes(self):
+        shipped = json.loads((Path(__file__).parent / "woltspace.json").read_text())
+        self.assertEqual(shipped, setup.manifest(shipped["port"], "lodgephone", "set-me"))
+        self.assertEqual(setup.phone_kind(Path(__file__).parent), "package")  # `up` then treats a copied-in folder as its own
+
+    def test_a_phone_nobody_set_up_says_what_to_run_and_stays_closed(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", {}, clear=False) as env, mock.patch("os.getcwd", return_value=d), mock.patch.object(setup.Path, "cwd", return_value=Path(d)):
+            for k in ("SHELLPHONE_ACCESS_TEAM", "SHELLPHONE_ACCESS_AUD"):
+                env.pop(k, None)
+            with mock.patch.object(setup.Path, "exists", return_value=False), self.assertRaises(SystemExit) as stop:
+                setup.room(["serve", "--port", "1"])
+        self.assertIn("uvx lodgephone up", str(stop.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

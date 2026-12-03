@@ -151,6 +151,14 @@ def launcher(source: str) -> str:
     return f"uvx --from {shlex.quote(source)} lodgephone serve --port $PORT"
 
 
+def manifest(port: int, source: str, keeper: str) -> dict:
+    """The app as the lodge reads it. The woltspace.json shipped beside this package is this, with the defaults: so a
+    phone put in a lodge by copying that one file and a phone made by `up` are the same app (test_setup holds them equal)."""
+    return {"name": APP, "description": "Lodge Phone: your wolts, one chat each", "stack": "python", "port": port,
+            "start": launcher(source), "keeper": keeper, "source": "https://github.com/woltspace/shellphone/tree/main/lodgephone",
+            "public": True}
+
+
 def phone_kind(app_dir: Path) -> str:
     """What is in the app folder: "package" (a phone this command set up: it runs the package), "clone" (one set up
     before the package existed: a clone of the repo, with its own room and page), or "" (some other app)."""
@@ -202,6 +210,10 @@ def room(args: list):
         m = re.fullmatch(r"\s*(SHELLPHONE_[A-Z_]+)=(.*)", line)
         if m:
             os.environ.setdefault(m[1], m[2].strip())
+    if args[:1] == ["serve"] and not (os.environ.get("SHELLPHONE_ACCESS_TEAM") and os.environ.get("SHELLPHONE_ACCESS_AUD")):
+        # the app is in the lodge (its woltspace.json was copied in) but nobody has set it up: say the one thing to do
+        die("this Lodge Phone isn't set up yet, so it stays closed. On the lodge's computer run:  uvx lodgephone up\n"
+            "  (or ask the wolt that keeps it). That adds your Cloudflare login, you, your wolts and the connector.")
     os.environ["SHELLPHONE_LODGE"] = "1"
     os.environ.setdefault("SHELLPHONE_DATA", str(Path.cwd() / "data"))
     file = room_file()
@@ -235,10 +247,7 @@ def up(a):
         app_dir.mkdir(parents=True)
         taken = {x.get("port") for x in apps}
         port = next(p for p in range(4090, 4190) if p not in taken and free(p))
-        (app_dir / "woltspace.json").write_text(json.dumps({
-            "name": APP, "description": "Lodge Phone: your wolts, one chat each", "stack": "python", "port": port,
-            "start": launcher(a.source),
-            "keeper": os.environ.get("WOLTSPACE_WOLT_NAME", ""), "public": True}, indent=2) + "\n")
+        (app_dir / "woltspace.json").write_text(json.dumps(manifest(port, a.source, os.environ.get("WOLTSPACE_WOLT_NAME", "")), indent=2) + "\n")
     elif not phone_kind(app_dir):
         die(f"{app_dir} is another app, not a Lodge Phone: nothing changed. Move it away or pick another lodge.")
     elif phone_kind(app_dir) == "clone":
