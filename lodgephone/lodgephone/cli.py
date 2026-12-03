@@ -24,6 +24,7 @@ What the phone needs (team, AUD, owner email, address) is read from the lodge's 
 Read-only calls with the lodge's CLOUDFLARE_API_TOKEN, kept in this process: never printed, logged or stored.
 --owner, --team, --aud and --url override what it reads, or stand in when it can't read it.
 """
+import time
 import argparse, json, os, re, runpy, shlex, shutil, socket, subprocess, sys, urllib.request
 from pathlib import Path
 
@@ -206,10 +207,13 @@ def room_file() -> Path:
 def room(args: list):
     """Run the room on this folder's data, in lodge mode. The mode and the data folder are set before the room is
     loaded: it reads them once, when it starts. A clone-era phone keeps its data in the same place (./data)."""
+    # the signed-login door is on exactly when this folder says so: nothing inherited from whoever started the app counts
+    for key in ("SHELLPHONE_ACCESS_TEAM", "SHELLPHONE_ACCESS_AUD", "SHELLPHONE_URL"):
+        os.environ.pop(key, None)
     for line in (Path(".access.env").read_text().splitlines() if Path(".access.env").exists() else []):
         m = re.fullmatch(r"\s*(SHELLPHONE_[A-Z_]+)=(.*)", line)
         if m:
-            os.environ.setdefault(m[1], m[2].strip())
+            os.environ[m[1]] = m[2].strip()
     os.environ["SHELLPHONE_LODGE"] = "1"
     os.environ.setdefault("SHELLPHONE_DATA", str(Path.cwd() / "data"))
     file = room_file()
@@ -269,15 +273,19 @@ def up(a):
     if share:  # the signed-login door: what the room checks a login against. A phone already shared stays shared on a plain `up`
         env = f"SHELLPHONE_ACCESS_TEAM={a.team}\nSHELLPHONE_ACCESS_AUD={a.aud}\n" + (f"SHELLPHONE_URL={a.url}\n" if a.url else "")
         changed = not (app_dir / ".access.env").exists() or (app_dir / ".access.env").read_text() != env
+        if changed and running():  # the room reads its login settings once, when it starts: it is stopped, and seen stopped, before they change
+            lodge("POST", f"/apps/{APP}/stop")
+            if running():
+                die("the phone didn't stop, so it still runs with its old login settings: nothing changed. Stop the lodgephone app, then run this again.")
         write_private(app_dir / ".access.env", env)
         file = app_dir / "woltspace.json"
         m = json.loads(file.read_text())
         if not m.get("public"):
             m["public"] = True
             file.write_text(json.dumps(m, indent=2) + "\n")
-        if changed and running():  # the room reads its login settings once, when it starts
-            lodge("POST", f"/apps/{APP}/stop")
     a.shared = (app_dir / ".access.env").exists()
+    if a.shared and not share:
+        say("   This phone is also behind a Cloudflare login (lodgephone unshare takes that away).")
 
     # 2. you and your wolts
     # a clone's room is its own file (its data may be older than this package's room expects)
@@ -362,17 +370,53 @@ def open_phone(a):
         if got.returncode:
             die(f"couldn't sign out: {got.stderr.strip()[-300:]}")
         return say("Every browser is signed out of this phone's local door. Open it again with: lodgephone open")
-    got = run("door-code", owner)
-    if got.returncode:
-        die(f"couldn't make a link: {got.stderr.strip()[-300:]}" + (" (this phone's room is older than the local door: update it)" if clone else ""))
-    port = json.loads((app_dir / "woltspace.json").read_text())["port"]
-    link = f"http://127.0.0.1:{port}/?k={got.stdout.strip()}"
     if not running():
         lodge("POST", f"/apps/{APP}/start")
-    if a.print or not sys.stdout.isatty():
-        return say(link + "\n(works once, for ten minutes, in a browser on this computer)")
+    door = None
+    for _ in range(40):  # the room writes down where its door is once it listens
+        door = door_of(app_dir)
+        if door and door_is_ours(door):
+            break
+        time.sleep(0.25)
+    else:
+        die("the phone's local door isn't answering as this phone's own" + (" (this phone's room is older than the local door: update it)" if clone else ": start the lodgephone app, then try again"))
+    got = run("door-code", owner)
+    if got.returncode:
+        die(f"couldn't make a link: {got.stderr.strip()[-300:]}")
+    link = f"http://{door['host']}:{door['port']}/?k={got.stdout.strip()}"
+    note = "(works once, for ten minutes, in a browser on this computer)"
+    if a.print:  # only when asked: a link that logs you in is not something to leave in a log
+        return say(f"{link}\n{note}")
+    if not sys.stdout.isatty():
+        die("made no link: this isn't a terminal. To have the link printed, ask for it: lodgephone open --print")
     import webbrowser
-    say("Opening the phone in your browser." if webbrowser.open(link) else link + "\n(works once, for ten minutes, in a browser on this computer)")
+    say("Opening the phone in your browser." if webbrowser.open(link) else f"Couldn't open a browser. Run: lodgephone open --print")
+
+
+def door_of(app_dir: Path):
+    """Where the phone's local door is, from the phone's own data folder, or None."""
+    try:
+        d = json.loads((app_dir / "data" / "door.json").read_text())
+        ok = re.fullmatch(r"lp-[0-9a-f]{20}\.localhost", str(d.get("host", ""))) and isinstance(d.get("port"), int) and re.fullmatch(r"[0-9a-f]{64}", str(d.get("id", "")))
+        return d if ok else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def door_is_ours(door: dict) -> bool:
+    """Whether what answers on the door's port is this phone's own room: it must answer a fresh question with what only
+    the holder of the data folder's secret can work out. Asked of this computer directly, under the door's name."""
+    import hashlib, http.client, secrets
+    ask = secrets.token_hex(16)
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", door["port"], timeout=3)
+        c.request("GET", f"/door/hello?ask={ask}", headers={"Host": f"{door['host']}:{door['port']}"})
+        r = c.getresponse()
+        got = json.loads(r.read() or b"{}") if r.status == 200 else {}
+        c.close()
+    except (OSError, ValueError):
+        return False
+    return secrets.compare_digest(str(got.get("door", "")), hashlib.sha256(f"{door['id']}:{ask}".encode()).hexdigest())
 
 
 def unshare(a):
