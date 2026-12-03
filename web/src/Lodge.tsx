@@ -3,7 +3,7 @@
 import { Home as HomeIcon, Hammer, Menu as MenuIcon, MessageCircle, PanelLeftClose, PawPrint, Search, SquarePen, X } from "lucide-react";
 import { woltColor, woltFace, type Ctx } from "./Message";
 import { mood } from "./WoltStrip";
-import { threadColor, threadTitle } from "./Threads";
+import { threadTitle } from "./Threads";
 import type { ReactNode } from "react";
 import type { State } from "./room";
 import { preview, type Chat } from "./Home";
@@ -33,6 +33,11 @@ const waits = (c: Chat) => c.fresh && c.last.kind === "wolt";
 // a chat's title, the one over its conversation: the name it was given, or else how it began
 const titled = (c: Chat) => threadTitle(c.root);
 const who = (c: Chat) => c.group ? c.group.join(", ") : c.wolt;
+// who is in a group, each name in that wolt's own colour, and "+N" for the ones that don't fit
+function Members({ names, ctx, most = 2, plain }: { names: string[]; ctx: Ctx; most?: number; plain?: boolean }) {
+  return <>{names.slice(0, most).map((w, i) => <span key={w}>{i > 0 && <span className="text-dim font-normal">, </span>}<span style={plain ? undefined : { color: woltColor(w, ctx.wolts) }}>{w}</span></span>)}
+    {names.length > most && <span className="text-dim font-normal"> +{names.length - most}</span>}</>;
+}
 
 // The order of the chats on a wide screen, and so of Alt+1…9: what waits on you first, then the rest, each newest first.
 export const deskOrder = (chats: Chat[]) => [...chats.filter(waits), ...chats.filter((c) => !waits(c))];
@@ -80,8 +85,8 @@ export function DeskList({ state, ctx, chats, current, onCollapse, onOpen, onNew
           </span>
           <span className="flex-1 min-w-0">
             <span className="flex items-baseline gap-2">
-              <b className={`flex-none max-w-[70%] truncate font-mono text-[13px] ${c.fresh ? "" : "font-semibold"}`} style={{ color: c.group ? threadColor(c.id) : woltColor(c.wolt, ctx.wolts) }}>{c.group && titled(c) ? titled(c) : name(c)}</b>
-              {titled(c) && !(c.group && c.group.every((w) => titled(c).toLowerCase().includes(w.toLowerCase()))) && <span className="min-w-0 truncate text-[12px] text-dim">{c.group ? who(c) : titled(c)}</span>}
+              <b className={`flex-none max-w-[70%] truncate font-mono text-[13px] ${c.fresh ? "" : "font-semibold"}`} style={c.group ? undefined : { color: woltColor(c.wolt, ctx.wolts) }}>{c.group ? <Members names={c.group} ctx={ctx} /> : c.wolt}</b>
+              {titled(c) && <span className="min-w-0 truncate text-[12px] text-dim">{titled(c)}</span>}
               <small className="ml-auto flex-none font-mono text-[10.5px] text-dim">{alt && n <= 9 ? <kbd className="px-1 rounded border border-acc text-acc">{n}</kbd> : ago(c.last.at)}</small></span>
             <span className={`block truncate text-[12.5px] leading-snug ${c.fresh ? "text-ink font-medium" : "text-dim"}`}>
               {c.last.kind === "human" ? "You: " : c.group && c.last.kind === "wolt" ? c.last.wolt + ": " : ""}{preview(c.last).slice(0, 160)}</span>
@@ -108,7 +113,7 @@ export function ChatTabs({ tabs, current, state, ctx, onOpen, onClose }: { tabs:
           : `hover:bg-[#f5f1e866] rounded-t-[8px] ${i > 0 && !afterOn ? "before:absolute before:left-0 before:top-2 before:bottom-2 before:w-px before:bg-[#18100a26]" : ""}`}`}>
         <span className="relative flex-none w-[18px] h-[18px]"><img src={woltFace(c.group ? c.group[0] : c.wolt)} alt="" className={`pixel w-[18px] h-[18px] ${on ? "" : "opacity-80"}`} />
           {(busy || wait) && <i className={`absolute -right-1 -bottom-1 w-2 h-2 rounded-full ring-2 ${on ? "ring-paper" : "ring-[#d9d0c0]"} ${wait ? "bg-[#d99a1e]" : "bg-[#2f9e5b]"}`} />}</span>
-        <span className={`min-w-0 flex-1 truncate font-mono text-[12px] ${on ? "font-semibold" : c.fresh ? "font-semibold text-ink" : "text-[#5c4d3c]"}`} style={on ? { color: c.group ? threadColor(c.id) : woltColor(c.wolt, ctx.wolts) } : undefined}>{c.group ? titled(c) || who(c) : c.wolt}{!c.group && titled(c) && <span className="font-normal text-dim"> · {titled(c)}</span>}</span>
+        <span className={`min-w-0 flex-1 truncate font-mono text-[12px] ${on ? "font-semibold" : c.fresh ? "font-semibold text-ink" : "text-[#5c4d3c]"}`} style={on && !c.group ? { color: woltColor(c.wolt, ctx.wolts) } : undefined}>{c.group ? <Members names={c.group} ctx={ctx} plain={!on} /> : c.wolt}{titled(c) && <span className="font-normal text-dim"> · {titled(c)}</span>}</span>
         <button type="button" aria-label="Close this tab" title="Close tab" onClick={(e) => { e.stopPropagation(); onClose(c.id); }}
           className={`flex-none w-5 h-5 grid place-items-center rounded-md border-0 bg-transparent text-dim cursor-pointer hover:bg-[#18100a14] hover:text-ink ${on ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}><X size={13} /></button>
       </div>; })}
