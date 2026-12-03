@@ -8,13 +8,13 @@ import type { Msg, State } from "./room";
 import { rootFresh } from "./Threads";
 
 export type Block = { type: "strip" | "search" | "waiting" | "working" | "grid" | "chats"; title?: string; wolts?: string[]; limit?: number };
-type Chat = { id: string; root: Msg; last: Msg; wolt: string; fresh: boolean; group?: string[] };
+export type Chat = { id: string; root: Msg; last: Msg; wolt: string; fresh: boolean; group?: string[] };
 
 const ago = (t: number) => {
   const s = Date.now() / 1000 - t;
   return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : new Date(t * 1000).toLocaleDateString(undefined, { weekday: "short" });
 };
-const preview = (m: Msg) => (m.text || (m.audio ? "🎤 voice note" : m.files?.length ? "📎 file" : m.page ? "📄 " + m.page.title : "")).replace(/\s+/g, " ");
+export const preview = (m: Msg) => (m.text || (m.audio ? "🎤 voice note" : m.files?.length ? "📎 file" : m.page ? "📄 " + m.page.title : "")).replace(/\s+/g, " ");
 
 // Whose chat each one is: a chat hanging off a wolt's message is that wolt's; one you started is the wolt alone in it.
 export function chatsByWolt(roots: Msg[], replies: Map<string, Msg[]>, state: State, seen: Record<string, number>): Chat[] {
