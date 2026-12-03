@@ -159,7 +159,7 @@ class LodgeDoor(unittest.TestCase):
         self.assertNotEqual(self.ask("/door/hello?ask=" + ask, port=self.port)[0], 200)  # only at the door
         self.assertEqual(self.ask("/door/hello?ask=zz")[0], 400)
 
-    def test_the_doors_place_is_the_owners_alone_and_survives_a_restart(self):
+    def test_the_doors_place_survives_a_restart_and_no_login_does(self):
         self.assertEqual((self.data / "door.json").stat().st_mode & 0o777, 0o600)
         cookie, before = self.login(), dict(self.door)
         self.stop()
@@ -170,8 +170,13 @@ class LodgeDoor(unittest.TestCase):
                 break
             except OSError:
                 time.sleep(0.1)
-        self.assertEqual(json.loads((self.data / "door.json").read_text()), before)
-        self.assertEqual(self.ask("/api/state", cookie=cookie)[0], 200)  # the browser's login still finds its door
+        self.assertEqual(json.loads((self.data / "door.json").read_text()), before)  # same place: an old bookmark still finds the door
+        for _ in range(50):  # (the listener is up a moment before the logins are cleared)
+            if self.ask("/api/state", cookie=cookie)[0] == 403:
+                break
+            time.sleep(0.1)
+        self.assertEqual(self.ask("/api/state", cookie=cookie)[0], 403)  # but a login from before the restart opens nothing: whoever held the port meanwhile gained nothing
+        self.assertEqual(self.ask("/api/state", cookie=self.login())[0], 200)
 
     def test_a_login_ends_when_its_time_is_up_whatever_the_browser_holds(self):
         import sqlite3

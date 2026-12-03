@@ -1124,7 +1124,8 @@ def door_place():
     computer. Under a name only this phone has, drawn at random and never shown to a page, it goes nowhere else:
     nothing can send a browser to a name it can't guess.
 
-    Kept in the room's data folder (door.json, the owner's alone), so the door stays where a browser's login knows it."""
+    Kept in the room's data folder (door.json, the owner's alone), so the door stays where a browser last found it;
+    the logins themselves do not outlast a start (door_listen)."""
     file = DATA / "door.json"
     try:
         d = json.loads(file.read_text())
@@ -1152,6 +1153,13 @@ def door_listen():
     with os.fdopen(fd, "w") as f:
         json.dump(d, f)
     os.chmod(file, 0o600)
+    # A login is good only while the room that gave it holds the door. While the room is down, another program on this
+    # computer could take the door's port, and a browser going back to its old address would hand that program the
+    # login it still keeps (a cookie goes to every port of its name). So no login outlives a start: whatever was
+    # handed over while the room was away opens nothing once it is back. Unused codes go the same way.
+    with tx() as c:
+        c.execute("delete from door_logins")
+        c.execute("delete from door_codes")
     DOOR.clear(); DOOR.update(d)
     return server
 

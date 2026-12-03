@@ -380,6 +380,8 @@ def open_phone(a):
         time.sleep(0.25)
     else:
         die("the phone's local door isn't answering as this phone's own" + (" (this phone's room is older than the local door: update it)" if clone else ": start the lodgephone app, then try again"))
+    if not a.print and not sys.stdout.isatty():  # said before a code is made: making one ends the unused one before it
+        die("made no link: this isn't a terminal. To have the link printed, ask for it: lodgephone open --print")
     got = run("door-code", owner)
     if got.returncode:
         die(f"couldn't make a link: {got.stderr.strip()[-300:]}")
@@ -387,8 +389,6 @@ def open_phone(a):
     note = "(works once, for ten minutes, in a browser on this computer)"
     if a.print:  # only when asked: a link that logs you in is not something to leave in a log
         return say(f"{link}\n{note}")
-    if not sys.stdout.isatty():
-        die("made no link: this isn't a terminal. To have the link printed, ask for it: lodgephone open --print")
     import webbrowser
     say("Opening the phone in your browser." if webbrowser.open(link) else f"Couldn't open a browser. Run: lodgephone open --print")
 
