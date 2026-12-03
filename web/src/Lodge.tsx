@@ -123,17 +123,17 @@ export function ChatTabs({ tabs, current, state, ctx, onOpen, onClose }: { tabs:
 // The tray beside a chat: what that wolt has to show you, one tab each. Its board, then the pages it sent in this chat.
 export type TrayItem = { key: string; label: string };
 export function TrayTabs({ items, at, wolt, site, onPick, onClose }: { items: TrayItem[]; at: string; wolt: string; site?: string; onPick: (key: string) => void; onClose: () => void }) {
-  return <div role="tablist" aria-label={wolt ? `What ${wolt} shows you` : "Beside the chat"} className="flex-none flex items-center gap-1 h-9 pl-2 pr-1 bg-[#d9d0c0] border-b border-[#c4b89e]">
+  return <div role="tablist" aria-label={wolt ? `What ${wolt} shows you` : "Beside the chat"} className="flex-none flex items-stretch gap-1 h-10 pl-2 pr-1 bg-panel border-b border-line">
     {wolt && (site
       ? <a href={site} target="_blank" rel="noopener noreferrer" title={`${wolt}'s site (opens in a tab of its own)`} aria-label={`${wolt}'s site`}
-          className="flex-none inline-flex items-center gap-1.5 h-7 pl-1 pr-2 mr-0.5 rounded-md font-mono text-[12px] font-semibold text-ink no-underline hover:bg-paper hover:shadow-[0_1px_2px_#18100a1f] transition-colors">
+          className="flex-none self-center inline-flex items-center gap-1.5 h-7 pl-1 pr-2 mr-1 rounded-md border border-line font-mono text-[12px] font-semibold text-ink no-underline hover:border-acc hover:text-acc transition-colors">
           <img src={woltFace(wolt)} alt="" className="pixel w-5 h-5" />Site</a>
-      : <img src={woltFace(wolt)} alt="" className="pixel flex-none w-5 h-5 mx-1" />)}
-    <div className="min-w-0 flex-1 flex items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+      : <img src={woltFace(wolt)} alt="" className="pixel flex-none self-center w-5 h-5 mx-1" />)}
+    <div className="min-w-0 flex-1 flex items-stretch gap-0.5 overflow-x-auto [scrollbar-width:none]">
       {items.map((t) => <button key={t.key} type="button" role="tab" aria-selected={t.key === at} title={t.label} onClick={() => onPick(t.key)}
-        className={`flex-none max-w-[170px] truncate h-7 px-2.5 rounded-md border-0 font-mono text-[12px] cursor-pointer transition-colors ${t.key === at ? "bg-paper text-ink font-semibold shadow-[0_1px_2px_#18100a1f]" : "bg-transparent text-[#5c4d3c] hover:bg-[#f5f1e866]"}`}>{t.label}</button>)}
+        className={`flex-none max-w-[170px] truncate px-2.5 border-0 bg-transparent text-[13px] cursor-pointer transition-colors ${t.key === at ? "text-ink font-semibold shadow-[inset_0_-2px_0_var(--color-acc)]" : "text-dim hover:text-ink"}`}>{t.label}</button>)}
     </div>
-    <button type="button" aria-label="Close the tray" title="Close (Alt+\\)" onClick={onClose} className="flex-none w-7 h-7 grid place-items-center rounded-md border-0 bg-transparent text-dim cursor-pointer hover:bg-[#18100a14] hover:text-ink"><X size={15} /></button>
+    <button type="button" aria-label="Close the tray" title="Close (Alt+\\)" onClick={onClose} className="flex-none self-center w-7 h-7 grid place-items-center rounded-md border-0 bg-transparent text-dim cursor-pointer hover:bg-[#18100a14] hover:text-ink"><X size={15} /></button>
   </div>;
 }
 
