@@ -1207,9 +1207,10 @@ def site_get(wolt, path, kinds, most, until):
     none (a plain request to the lodge itself: no redirect is followed, no proxy used), of a type asked for, no bigger
     than allowed, and all of it here before `until` (a time.monotonic() moment).
 
-    The deadline is the whole exchange's, headers and body: the request runs on a thread of its own and whatever it
-    is waiting on when the time is up is cut off. A sender that keeps a trickle going, in its headers or inside one
-    long read, holds the room no longer than one that says nothing."""
+    The deadline is the caller's: the request runs on a thread of its own, and when the time is up the caller has its
+    answer (none) and goes on. What that thread was waiting on is cut off where there is a line to cut (a sender that
+    trickles its headers or its body holds the room no longer than one that says nothing); a request that has no
+    line yet, such as one still looking a name up, is left to end by itself, its answer already discarded."""
     to = urllib.parse.urlsplit(LODGE_API)
     if until - time.monotonic() <= 0 or to.scheme not in ("http", "https") or not to.hostname:
         return None
@@ -1265,6 +1266,36 @@ def site_path(page, ref):
     return path if SITE_PAGE.fullmatch(path) else None
 
 
+def site_sheet(data):
+    """A style sheet's bytes as the text that goes inside <style>, and how many bytes that text is. "</" is written
+    "<\\/": a sheet can't close its own tag, and inside CSS that is the same thing."""
+    text = data.decode("utf-8", "replace").replace("</", "<\\/")
+    return text, len(text.encode())
+
+
+def site_uri(data, kind):
+    """A picture as an address that is the picture itself."""
+    return f"data:{kind};base64," + base64.b64encode(data).decode()
+
+
+ATTR = re.compile(r"""\s+([^\s"'<>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?""")
+
+
+def attr_span(raw, name):
+    """Where an attribute's value is inside a start tag's own text, quotes included: (start, end), or None. The tag is
+    read attribute by attribute from its beginning, so words that only look like an attribute, inside another one's
+    quotes, are passed over with the value they are part of. The first of a repeated attribute is the one that counts."""
+    m = re.match(r"<[A-Za-z][^\s/>]*", raw)
+    at = m.end() if m else len(raw)
+    while True:
+        m = ATTR.match(raw, at)
+        if not m:
+            return None
+        if m.group(1).lower() == name and m.group(2) is not None:
+            return m.span(2)
+        at = m.end()
+
+
 class SiteTags(html.parser.HTMLParser):
     """Where a page's real <link> and <img> elements are: (start, end, tag, attributes) for each, in order. A parser, so
     what only looks like a tag (in a comment, in a script's or a style's text, inside a quoted attribute) is not one."""
@@ -1315,9 +1346,9 @@ def wolt_site(wolt, page=""):
         tags = SiteTags(text).found
     except Exception:  # a page the parser can't read is shown as it is, with nothing folded in
         return text
-    files, room_left, had = SITE_FILES, SITE_COPY - len(text.encode()), {}
+    files, room_left, had, made = SITE_FILES, SITE_COPY - len(text.encode()), {}, {}
 
-    def own(ref, kinds):  # one of the page's own files, fetched once
+    def own(ref, kinds):  # one of the page's own files, fetched once: (its path, its bytes, its type), or None
         nonlocal files
         path = site_path(page, ref)
         if not path:
@@ -1327,36 +1358,38 @@ def wolt_site(wolt, page=""):
                 return None
             files -= 1
             had[path] = site_get(wolt, path, kinds, SITE_FILE, until)
-        return had[path] if had[path] and had[path][1] in kinds else None
+        return (path, *had[path]) if had[path] and had[path][1] in kinds else None
 
     out, at = [], 0
     for start, end, tag, attrs in tags:
         if start < at:
             continue
-        new = None
+        raw = text[start:end]
+        was, new, size = len(raw.encode()), None, 0  # every size here is in bytes, as the limit is
         if tag == "link" and "stylesheet" in attrs.get("rel", "").lower().split():
             f = own(attrs.get("href", ""), {"text/css"})
-            if f:
+            if not f:
+                new = ("",)  # a sheet kept elsewhere is dropped: a sealed page couldn't load it
+            else:
+                if f[0] not in made:  # turned into what goes in the page once, however often the page uses it
+                    made[f[0]] = site_sheet(f[1])
+                css, css_size = made[f[0]]
                 media = attrs.get("media", "").strip()
                 head = "<style" + (f' media="{html.escape(media, quote=True)}"' if media else "") + ">"
-                css = had.setdefault(("css", id(f)), f[0].decode("utf-8", "replace").replace("</", "<\\/"))  # a sheet can't close its own tag
-                size = len(head) + len(css.encode()) + len("</style>")
-                new = (head, css, "</style>") if size - (end - start) <= room_left else None
-            if new is None:
-                new = ("",) if not f else None  # a sheet kept elsewhere is dropped (a sealed page couldn't load it); one that doesn't fit is left as written
-                size = 0
+                size = len(head.encode()) + css_size + len("</style>")
+                if size - was <= room_left:
+                    new = (head, css, "</style>")  # one that doesn't fit is left as the page wrote it
         elif tag == "img" and attrs.get("src", "") and not attrs["src"].strip().lower().startswith("data:"):
-            f = own(attrs["src"], set(SITE_KINDS) - {"text/css"})
-            raw = text[start:end]
-            src = re.search(r"""\ssrc\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)""", raw, re.I)
-            if f and src:
-                size = len(f"data:{f[1]};base64,") + 4 * ((len(f[0]) + 2) // 3) + 2 + len(raw.encode()) - len(src.group(1).encode())
-                if size - len(raw.encode()) <= room_left:  # charged before the picture's text is made
-                    uri = had.setdefault(("uri", id(f)), f"data:{f[1]};base64," + base64.b64encode(f[0]).decode())
-                    new = (raw[:src.start(1)], '"', uri, '"', raw[src.end(1):])
+            f, span = own(attrs["src"], set(SITE_KINDS) - {"text/css"}), attr_span(raw, "src")
+            if f and span:
+                size = was - len(raw[span[0]:span[1]].encode()) + 2 + len(f"data:{f[2]};base64,") + 4 * ((len(f[1]) + 2) // 3)
+                if size - was <= room_left:  # known to fit from the file's size, before the picture's text is made
+                    if f[0] not in made:
+                        made[f[0]] = site_uri(f[1], f[2])
+                    new = (raw[:span[0]], '"', made[f[0]], '"', raw[span[1]:])
         if new is None:
             continue
-        room_left -= size - len(text[start:end].encode())  # what this use adds to the copy, in bytes, already known to fit
+        room_left -= size - was
         out.append(text[at:start]); out.extend(new); at = end
     out.append(text[at:])
     return "".join(out)

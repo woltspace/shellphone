@@ -45,6 +45,8 @@ class FakeLodge(http.server.BaseHTTPRequestHandler):
 <img alt="me" src="art/face.png" class="pixel"><img src="art/face.png"><img src="data:image/png;base64,AAAA"><img src="https://elsewhere.example/a.png"><p>hi</p>"""),
                  "/wolt/softie/site/plans/deep.html": ("text/html", b"""<link rel=stylesheet href=../style.css><link rel="stylesheet" href="local.css"><img src="../art/face.png">"""),
                  "/wolt/softie/site/many.html": ("text/html", b"<p>start</p>" + b'<img src="art/face.png">' * 60 + b"<p>end</p>"),
+                 "/wolt/softie/site/sheets.html": ("text/html", ('<p>s</p>' + '<link rel="stylesheet" media="écran et (largeur)" href="style.css">' * 40 + '<p>e</p>').encode()),
+                 "/wolt/softie/site/quoted.html": ("text/html", b"""<img title='look: src="art/other.png" really' alt="src=art/other.png" data-x=1 src="art/face.png" width=4><img SRC='art/face.png' src="art/other.png">"""),
                  "/wolt/softie/site/slow.html": ("text/html", b'<link rel="stylesheet" href="trickle.css"><link rel="stylesheet" href="slowhead.css"><link rel="stylesheet" href="style.css"><p>shown anyway</p>'),
                  "/wolt/softie/site/tricky.css": ("text/css", b'/* <img src="art/face.png"> <link rel="stylesheet" href="plans/local.css"> */ b{color:blue}'),
                  "/wolt/softie/site/looks.html": ("text/html", b"""<!-- <link rel="stylesheet" href="style.css"> --><script>var s = '<link rel="stylesheet" href="style.css"><img src="art/face.png">';</script>
@@ -177,6 +179,42 @@ class LodgeSite(unittest.TestCase):
         self.assertEqual(tight.count("<img "), 60)  # what didn't fit is left as the page wrote it
         self.assertTrue(tight.startswith("<p>start</p>") and tight.endswith("<p>end</p>"))
         self.assertEqual(FakeLodge.asked.count("/wolt/softie/site/art/face.png"), 2)  # once per look, however many uses
+
+    def test_a_file_is_made_ready_once_and_the_limit_is_in_bytes(self):
+        made = {"sheet": 0, "uri": 0}
+        sheet, uri = self.r.site_sheet, self.r.site_uri
+        self.r.site_sheet = lambda *a: (made.__setitem__("sheet", made["sheet"] + 1), sheet(*a))[1]
+        self.r.site_uri = lambda *a: (made.__setitem__("uri", made["uri"] + 1), uri(*a))[1]
+        whole = self.r.wolt_site("softie", "sheets.html")
+        self.assertEqual(whole.count("body{color:red}"), 40)
+        self.assertEqual(made["sheet"], 1)  # forty uses, turned into page text once
+        self.assertIn('<style media="écran et (largeur)">', whole)
+        self.r.wolt_site("softie", "many.html")
+        self.assertEqual(made["uri"], 1)  # sixty uses of one picture, made into an address once
+        page = ('<p>s</p>' + '<link rel="stylesheet" media="écran et (largeur)" href="style.css">' * 40 + '<p>e</p>').encode()
+        made["sheet"] = 0
+        self.r.SITE_COPY = len(page) + 150  # a little room, counted in bytes: the media words are longer in bytes than in letters
+        tight = self.r.wolt_site("softie", "sheets.html")
+        self.assertLessEqual(len(tight.encode()), self.r.SITE_COPY)
+        self.assertLess(tight.count("body{color:red}"), 40)
+        self.assertLessEqual(made["sheet"], 1)  # and out of room is not a reason to do the work again
+        self.r.SITE_COPY = len(page)  # no room at all
+        made["sheet"] = 0
+        none = self.r.wolt_site("softie", "sheets.html")
+        self.assertLessEqual(len(none.encode()), self.r.SITE_COPY)
+        self.assertLessEqual(made["sheet"], 1)
+
+    def test_the_real_src_is_the_one_replaced_whatever_the_other_attributes_say(self):
+        import base64
+        html = self.r.wolt_site("softie", "quoted.html")
+        face = "data:image/png;base64," + base64.b64encode(b"\x89PNG-bytes").decode()
+        self.assertIn(f"""<img title='look: src="art/other.png" really' alt="src=art/other.png" data-x=1 src="{face}" width=4>""", html)
+        self.assertIn(f"""<img SRC="{face}" src="art/other.png">""", html)  # the first of a repeated attribute is the one a browser uses
+        self.assertNotIn("/wolt/softie/site/art/other.png", FakeLodge.asked)
+        at = self.r.attr_span
+        self.assertEqual(at('<img a="src=x" src=y>', "src"), (19, 20))
+        self.assertIsNone(at('<img a="src=x">', "src"))
+        self.assertIsNone(at("<img src>", "src"))
 
     def test_the_whole_page_has_one_deadline_headers_and_slow_bodies_included(self):
         self.r.SITE_TIME = 1.5
