@@ -1,6 +1,6 @@
 // A lodge phone on a wide screen: the lodge's dark rail down the left, and a home to land on when no chat is open.
 // The same panes as on a phone (chats, a chat, a board or page), only more of them side by side.
-import { Home as HomeIcon, Hammer, Menu as MenuIcon, MessageCircle, PawPrint, Search, SquarePen, X } from "lucide-react";
+import { Home as HomeIcon, Hammer, Menu as MenuIcon, MessageCircle, PawPrint, Pin, PinOff, Search, SquarePen, X } from "lucide-react";
 import { woltColor, woltFace, type Ctx } from "./Message";
 import { mood } from "./WoltStrip";
 import type { ReactNode } from "react";
@@ -34,7 +34,8 @@ const waits = (c: Chat) => c.fresh && c.last.kind === "wolt";
 export const deskOrder = (chats: Chat[]) => [...chats.filter(waits), ...chats.filter((c) => !waits(c))];
 
 // Messages on a wide screen: search and New chat on top, then one list of chats. Hold Alt to see each chat's number.
-export function DeskList({ state, ctx, chats, current, onOpen, onNew, onWolt }: { state: State; ctx: Ctx; chats: Chat[]; current: string; onOpen: (id: string) => void; onNew: () => void; onWolt: (wolt: string) => void }) {
+// With a chat open the list folds away (Messages on the rail, or ⌘K, brings it back over the chat); the pin keeps it open beside the chat.
+export function DeskList({ state, ctx, chats, current, pinned, onPin, onOpen, onNew, onWolt }: { state: State; ctx: Ctx; chats: Chat[]; current: string; pinned: boolean; onPin: () => void; onOpen: (id: string) => void; onNew: () => void; onWolt: (wolt: string) => void }) {
   const [q, setQ] = useState(""), [alt, setAlt] = useState(false);
   useEffect(() => {
     const key = (e: KeyboardEvent) => setAlt(e.altKey), off = () => setAlt(false);
@@ -55,6 +56,8 @@ export function DeskList({ state, ctx, chats, current, onOpen, onNew, onWolt }: 
         {q ? <button type="button" aria-label="Clear" onClick={() => setQ("")} className="border-0 bg-transparent p-0 text-dim cursor-pointer"><X size={15} /></button>
           : <kbd className="flex-none font-mono text-[10px] text-dim border border-line rounded px-1">⌘K</kbd>}
       </label>
+      <button type="button" aria-label={pinned ? "Let the list fold away" : "Keep the list open"} aria-pressed={pinned} title={pinned ? "Pinned open: click to let it fold away" : "Keep the list open beside the chat"} onClick={onPin}
+        className={`flex-none w-9 h-9 grid place-items-center rounded-[10px] border cursor-pointer transition-colors ${pinned ? "border-acc bg-[#f0d5c8] text-acc" : "border-line bg-panel text-dim hover:border-acc hover:text-acc"}`}>{pinned ? <Pin size={16} /> : <PinOff size={16} />}</button>
       <button type="button" aria-label="New chat" title="New chat" onClick={onNew} className="flex-none w-9 h-9 grid place-items-center rounded-[10px] border border-line bg-panel text-ink cursor-pointer hover:border-acc hover:text-acc transition-colors"><SquarePen size={17} /></button>
     </div>
     <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain py-1">
@@ -86,14 +89,16 @@ export function DeskList({ state, ctx, chats, current, onOpen, onNew, onWolt }: 
 // The chats on your desk right now, as tabs over the open one: a face, a name, a dot for working or waiting on you.
 // The list beside it stays the whole inbox; a chat you open joins the tabs, × (or a middle click) takes it off.
 export function ChatTabs({ tabs, current, state, ctx, onOpen, onClose }: { tabs: Chat[]; current: string; state: State; ctx: Ctx; onOpen: (id: string) => void; onClose: (id: string) => void }) {
-  return <div role="tablist" aria-label="Open chats" className="flex-none flex items-end gap-1 h-10 pl-2 pr-2 pt-1.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none] bg-[#e6dfd2] border-b border-line">
-    {tabs.map((c) => { const on = c.id === current, busy = !c.group && !!state.working?.[c.wolt], wait = waits(c);
+  return <div role="tablist" aria-label="Open chats" className="flex-none flex items-end h-9 px-2 overflow-x-auto overflow-y-hidden [scrollbar-width:none] bg-[#d9d0c0] border-b border-[#c4b89e] shadow-[inset_0_-1px_0_#18100a0a]">
+    {tabs.map((c, i) => { const on = c.id === current, busy = !c.group && !!state.working?.[c.wolt], wait = waits(c), afterOn = i > 0 && tabs[i - 1].id === current;
       return <div key={c.id} role="tab" aria-selected={on} tabIndex={0} title={c.group ? c.group.join(", ") : c.wolt}
         onClick={() => onOpen(c.id)} onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onClose(c.id); } }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(c.id); } }}
-        className={`group relative flex-[0_1_190px] min-w-[96px] h-[34px] flex items-center gap-2 pl-2.5 pr-1.5 rounded-t-[10px] border border-b-0 cursor-pointer select-none transition-colors ${on ? "bg-paper border-line -mb-px shadow-[inset_0_2px_0_var(--color-acc)]" : "bg-transparent border-transparent hover:bg-[#f5f1e899]"}`}>
-        <span className="relative flex-none w-5 h-5"><img src={woltFace(c.group ? c.group[0] : c.wolt)} alt="" className="pixel w-5 h-5" />
-          {(busy || wait) && <i className={`absolute -right-1 -bottom-1 w-2 h-2 rounded-full ring-2 ${on ? "ring-paper" : "ring-[#e6dfd2]"} ${wait ? "bg-[#d99a1e]" : "bg-[#2f9e5b]"}`} />}</span>
-        <b className={`min-w-0 flex-1 truncate font-mono text-[12.5px] ${on ? "" : "font-semibold opacity-80"} ${c.fresh && !on ? "!opacity-100" : ""}`} style={c.group ? undefined : { color: woltColor(c.wolt, ctx.wolts) }}>{c.group ? c.group.join(", ") : c.wolt}</b>
+        className={`group relative flex-[0_1_180px] min-w-[92px] h-[30px] flex items-center gap-2 pl-2.5 pr-1.5 cursor-pointer select-none transition-colors ${on
+          ? "bg-paper rounded-t-[8px] border border-b-0 border-[#c4b89e] -mb-px h-[31px] shadow-[inset_0_2px_0_var(--color-acc)]"
+          : `hover:bg-[#f5f1e866] rounded-t-[8px] ${i > 0 && !afterOn ? "before:absolute before:left-0 before:top-2 before:bottom-2 before:w-px before:bg-[#18100a26]" : ""}`}`}>
+        <span className="relative flex-none w-[18px] h-[18px]"><img src={woltFace(c.group ? c.group[0] : c.wolt)} alt="" className={`pixel w-[18px] h-[18px] ${on ? "" : "opacity-80"}`} />
+          {(busy || wait) && <i className={`absolute -right-1 -bottom-1 w-2 h-2 rounded-full ring-2 ${on ? "ring-paper" : "ring-[#d9d0c0]"} ${wait ? "bg-[#d99a1e]" : "bg-[#2f9e5b]"}`} />}</span>
+        <span className={`min-w-0 flex-1 truncate font-mono text-[12px] ${on ? "font-semibold" : c.fresh ? "font-semibold text-ink" : "text-[#5c4d3c]"}`} style={on && !c.group ? { color: woltColor(c.wolt, ctx.wolts) } : undefined}>{c.group ? c.group.join(", ") : c.wolt}</span>
         <button type="button" aria-label="Close this tab" title="Close tab" onClick={(e) => { e.stopPropagation(); onClose(c.id); }}
           className={`flex-none w-5 h-5 grid place-items-center rounded-md border-0 bg-transparent text-dim cursor-pointer hover:bg-[#18100a14] hover:text-ink ${on ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}><X size={13} /></button>
       </div>; })}
