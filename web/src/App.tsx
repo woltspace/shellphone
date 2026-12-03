@@ -1080,6 +1080,11 @@ export function App() {
     newest.current = { thread, id };
     if (was.thread === thread && id && id !== was.id && lodgeDesk && broad && trayOpen) { trayMemo.current[thread] = "p:" + id; setBoard(null); setPaging(id); }
   }, [thread, trayPages[0]?.id]);
+  // an open tray is never empty while its chat has something to show: with nothing picked, it takes the newest page, or else the board
+  useEffect(() => {
+    if (!(lodgeDesk && broad && thread && trayOpen) || paging || boardOn) return;
+    if (trayPages[0]) setPaging(trayPages[0].id); else if (trayWolt && state.status?.[trayWolt]) openBoard(trayWolt);
+  }, [lodgeDesk, broad, thread, trayOpen, paging, boardOn, trayPages[0]?.id]);
   // each chat has its own tray: switching chat puts the tray on what that chat's was on, or else on the newest thing its wolt showed
   const trayFor = useRef(thread);
   useEffect(() => {
@@ -1114,7 +1119,7 @@ export function App() {
         : <StatusBoard wolt={board.wolt} face={woltFace(board.wolt, state.members.wolts.find((x) => x.wolt === board.wolt)?.creature)} status={state.status[board.wolt]}
             history={board.history} answer={(text) => sayIn(board.thread, text)} historyOnly={!!state.status[board.wolt].board}
             close={() => state.status?.[board.wolt]?.board ? setBoard({ ...board, plain: false }) : setBoard(null)} />);
-  const pageView = (docked: boolean) => paging ? <PageViewer key={paging} docked={docked} id={paging} mark={state.pages?.[paging]} ctx={ctx} close={() => setPaging("")} /> : null;
+  const pageView = (docked: boolean) => paging ? <PageViewer key={paging} docked={docked} id={paging} mark={state.pages?.[paging]} ctx={ctx} close={() => docked ? closeTray() : setPaging("")} /> : null;  // in the tray, a page's own × puts the tray away
   const room = (
     <div className={`h-full flex ${oneUI ? "" : "flex-col"} relative bg-paper`} {...menuSwipe.screen}>
       {!oneUI && <header ref={hdr} {...pull} className="relative flex-none flex items-center gap-2 pl-1.5 pr-2 pt-[calc(10px+env(safe-area-inset-top))] pb-2.5 bg-paper border-b border-line">
