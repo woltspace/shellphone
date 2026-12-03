@@ -1198,7 +1198,7 @@ def wolt_site(wolt, page=""):
             return None
     try:
         with urllib.request.build_opener(Stay, urllib.request.ProxyHandler({})).open(url, timeout=4) as r:
-            if r.status != 200 or "html" not in (r.headers.get("Content-Type") or ""):
+            if r.status != 200 or r.headers.get_content_type() != "text/html":  # the parsed type, exactly: not anything with "html" in its name
                 return None
             html = r.read(PAGE_HTML + 1)
     except Exception:

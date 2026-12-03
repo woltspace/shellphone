@@ -15,6 +15,8 @@ class FakeLodge(http.server.BaseHTTPRequestHandler):
                  "/wolt/softie/site/plans/a.html": ("text/html", b"<p>a plan</p>"),
                  "/wolt/softie/site/big.html": ("text/html", b"x" * 3_000_000),
                  "/wolt/softie/site/data.html": ("application/json", b"{}"),
+                 "/wolt/softie/site/odd.html": ("application/xhtml+xml", b"<p>x</p>"),
+                 "/wolt/softie/site/odd2.html": ("text/x-html-template", b"<p>x</p>"),
                  "/wolt/stranger/site/index.html": ("text/html", b"<p>not this phone's wolt</p>")}
         if self.path == "/wolt/softie/site/away.html":
             self.send_response(302); self.send_header("Location", "/wolt/stranger/site/index.html"); self.end_headers(); return
@@ -72,6 +74,8 @@ class LodgeSite(unittest.TestCase):
         self.assertNotIn("/wolt/stranger/site/index.html", FakeLodge.asked)
         self.assertIsNone(self.r.wolt_site("softie", "missing.html"))
         self.assertIsNone(self.r.wolt_site("softie", "data.html"))  # not a page
+        self.assertIsNone(self.r.wolt_site("softie", "odd.html"))  # nor anything that only has "html" in its type's name
+        self.assertIsNone(self.r.wolt_site("softie", "odd2.html"))
         self.assertIsNone(self.r.wolt_site("softie", "big.html"))  # more than a page may hold
 
 

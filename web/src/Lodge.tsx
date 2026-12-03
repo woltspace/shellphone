@@ -172,15 +172,20 @@ export function SiteView({ wolt, full }: { wolt: string; full?: string }) {
   const [page, setPage] = useState("index.html"), [html, setHtml] = useState<string | null>(null), [gone, setGone] = useState(false), [ask, setAsk] = useState("");
   const frame = useRef<HTMLIFrameElement>(null), have = useRef<string | null>(null);
   useEffect(() => {
-    let stop = false;
-    const load = () => { if (document.visibilityState !== "visible") return;
-      fetch(`/api/site?wolt=${encodeURIComponent(wolt)}&page=${encodeURIComponent(page)}`, { cache: "no-store" }).then((r) => r.ok ? r.json() : Promise.reject()).then((d) => {
-        if (stop) return; setGone(false);
+    // one look at a time, and none left over from the page before: an answer that comes late can't redraw what was replaced
+    const end = new AbortController(); let busy = false;
+    const load = () => {
+      if (busy || document.visibilityState !== "visible") return;
+      busy = true;
+      fetch(`/api/site?wolt=${encodeURIComponent(wolt)}&page=${encodeURIComponent(page)}`, { cache: "no-store", signal: end.signal }).then((r) => r.ok ? r.json() : Promise.reject()).then((d) => {
+        if (end.signal.aborted) return;
+        setGone(false);
         if (d.html !== have.current) { have.current = d.html; setHtml(sealedSite(d.html || "", page)); }  // redrawn only when the wolt changed it
-      }).catch(() => { if (!stop && have.current === null) setGone(true); }); };
+      }).catch(() => { if (!end.signal.aborted && have.current === null) setGone(true); }).finally(() => { busy = false; });
+    };
     have.current = null; setHtml(null); setGone(false); load();
     const t = window.setInterval(load, 3000);
-    return () => { stop = true; clearInterval(t); };
+    return () => { end.abort(); clearInterval(t); };
   }, [wolt, page]);
   useEffect(() => {
     const hear = (e: MessageEvent) => {
