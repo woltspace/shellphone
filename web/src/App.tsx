@@ -680,10 +680,9 @@ export function App() {
   const [tabs, setTabs] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem("lodge-tabs") || "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, 12) : []; } catch { return []; } });
   useEffect(() => { if (thread) setTabs((t) => t.includes(thread) ? t : [...t, thread].slice(-12)); }, [thread]);
   useEffect(() => { try { localStorage.setItem("lodge-tabs", JSON.stringify(tabs)); } catch { /* fine */ } }, [tabs]);
-  // with a chat open the list folds away: Messages on the rail or ⌘K brings it back over the chat, and the pin keeps it beside the chat
-  const [listPin, setListPin] = useState(() => { try { return localStorage.getItem("lodge-list-pin") === "1"; } catch { return false; } });
-  const pinList = () => { const to = !listPin; setListPin(to); setPeek(false); try { localStorage.setItem("lodge-list-pin", to ? "1" : "0"); } catch { /* fine */ } };
-  const [peek, setPeek] = useState(false);
+  // the list of chats is a pane you can collapse while a chat is open: its own button, Messages on the rail, or ⌘K brings it back
+  const [listShut, setListShut] = useState(() => { try { return localStorage.getItem("lodge-list-shut") === "1"; } catch { return false; } });
+  const shutList = (to: boolean) => { setListShut(to); try { localStorage.setItem("lodge-list-shut", to ? "1" : "0"); } catch { /* fine */ } };
   const closeTab = (id: string) => { const at = tabs.indexOf(id), rest = tabs.filter((x) => x !== id); setTabs(rest); if (id === thread) setThread(rest[Math.min(at, rest.length - 1)] || ""); };
   const keys = useRef<{ ids: string[]; tabs: string[]; thread: string; last: string; on: boolean; list: () => void }>({ ids: [], tabs: [], thread: "", last: "", on: false, list: () => {} });
   useEffect(() => { const k = keys.current; if (k.thread !== thread) { if (k.thread) k.last = k.thread; k.thread = thread; } }, [thread]);
@@ -692,7 +691,6 @@ export function App() {
     const down = (e: KeyboardEvent) => {
       const k = keys.current;
       if (!k.on || e.defaultPrevented) return;
-      if (e.key === "Escape") { setPeek(false); return; }
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
         e.preventDefault(); k.list();  // the list may be folded away: bring it back, then put the cursor in its search
         window.setTimeout(() => { const box = document.querySelector<HTMLInputElement>("[data-chat-search]"); if (box) { box.focus(); box.select(); } }, 60);
@@ -1053,7 +1051,7 @@ export function App() {
   };
   const solo = !!state.lodge;
   const deskChats = solo ? chatsByWolt(roots, replies, state, seen) : [], deskTabs = tabs.map((id) => deskChats.find((c) => c.id === id)).filter((c) => !!c);
-  keys.current.ids = deskOrder(deskChats).map((c) => c.id); keys.current.tabs = deskTabs.map((c) => c.id); keys.current.list = () => { if (thread && !listPin) setPeek(true); else if (!thread) place("messages"); }; keys.current.on = solo && oneUI;
+  keys.current.ids = deskOrder(deskChats).map((c) => c.id); keys.current.tabs = deskTabs.map((c) => c.id); keys.current.list = () => { if (thread) shutList(false); else place("messages"); }; keys.current.on = solo && oneUI;
   const lodgeDesk = solo && twoPane;  // a lodge phone on a wide screen: the rail, a home, and boards and pages beside the chat
   const beside = lodgeDesk && broad && (!!paging || !!(board && state.status?.[board.wolt]));  // a lodge phone: every chat is you and one wolt, so no members, switches or side panel
   const chatSheet = (docked: boolean) => (
@@ -1100,7 +1098,7 @@ export function App() {
       {chatsHome && !lobby ? <div className="flex-1 min-h-0 min-w-0 flex relative">
       {/* on a phone the chat list stays underneath an open chat, so swiping the chat away shows where you're going */}
       {lodgeDesk && <Rail at={thread ? "messages" : spot} waiting={chatsByWolt(roots, replies, state, seen).filter((c) => c.fresh && c.last.kind === "wolt").length}
-        onHome={() => { setThread(""); place("home"); }} onMessages={() => { if (thread && !listPin) setPeek(!peek); else place("messages"); }} onWolts={() => { setThread(""); place("wolts"); }} onApps={() => setAppsOpen(true)} onMenu={() => setMenu(!menu)} />}
+        onHome={() => { setThread(""); place("home"); }} onMessages={() => { if (thread) shutList(!listShut); else place("messages"); }} onWolts={() => { setThread(""); place("wolts"); }} onApps={() => setAppsOpen(true)} onMenu={() => setMenu(!menu)} />}
       {oneUI && !roomy ? <>
         <div className="flex-1 min-w-0 flex" aria-hidden={thread ? true : undefined} inert={!!thread}>
           <Sidebar full home={homeView} onRefresh={refresh} onInvite={() => setInviting(true)} state={state} ctx={ctx} roots={roots} replies={replies} seen={seen} current={thread} title={state.title || "shell"} menu={menu}
@@ -1113,8 +1111,8 @@ export function App() {
           <div className="flex-1 min-h-0 flex [&>aside]:w-full [&>aside]:border-l-0"><ChatSide key={thread} thread={thread} list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={ctx} room={state.who ? state.who[thread] || {} : undefined} fallback={state.who_default} host={state.host} main={state.main} /></div>
         </div>}</div></div>}</>
       : twoPane ? lodgeDesk ? (() => {
-          if (thread ? !(listPin || peek) : spot !== "messages") return null;  // folded: it opens as a pane beside the chat, and folds again once you pick
-          return <DeskList state={state} ctx={ctx} chats={deskChats} current={thread} pinned={listPin} onPin={pinList} onOpen={(id) => { setPeek(false); open(id); }} onNew={() => { setPeek(false); setStarting(true); }} onWolt={(w) => { setPeek(false); toWolt(w); }} />;
+          if (thread ? listShut : spot !== "messages") return null;
+          return <DeskList state={state} ctx={ctx} chats={deskChats} current={thread} onCollapse={thread ? () => shutList(true) : undefined} onOpen={open} onNew={() => setStarting(true)} onWolt={toWolt} />;
         })()
         : <Sidebar home={homeView} onInvite={() => setInviting(true)} state={state} ctx={ctx} roots={roots} replies={replies} seen={seen} current={thread} title={state.title || "shell"} menu={menu} desk={desk}
         onMenu={() => setMenu(!menu)} onDesk={wide && DESK_BUTTON ? () => setDesk(!desk) : undefined} onOpen={open} onNew={() => setStarting(true)} onPick={setWho} onAgent={() => setAdding(true)} />

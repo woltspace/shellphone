@@ -1,6 +1,6 @@
 // A lodge phone on a wide screen: the lodge's dark rail down the left, and a home to land on when no chat is open.
 // The same panes as on a phone (chats, a chat, a board or page), only more of them side by side.
-import { Home as HomeIcon, Hammer, Menu as MenuIcon, MessageCircle, PawPrint, Pin, PinOff, Search, SquarePen, X } from "lucide-react";
+import { Home as HomeIcon, Hammer, Menu as MenuIcon, MessageCircle, PanelLeftClose, PawPrint, Search, SquarePen, X } from "lucide-react";
 import { woltColor, woltFace, type Ctx } from "./Message";
 import { mood } from "./WoltStrip";
 import type { ReactNode } from "react";
@@ -34,8 +34,8 @@ const waits = (c: Chat) => c.fresh && c.last.kind === "wolt";
 export const deskOrder = (chats: Chat[]) => [...chats.filter(waits), ...chats.filter((c) => !waits(c))];
 
 // Messages on a wide screen: search and New chat on top, then one list of chats. Hold Alt to see each chat's number.
-// With a chat open the list folds away (Messages on the rail, or ⌘K, brings it back over the chat); the pin keeps it open beside the chat.
-export function DeskList({ state, ctx, chats, current, pinned, onPin, onOpen, onNew, onWolt }: { state: State; ctx: Ctx; chats: Chat[]; current: string; pinned: boolean; onPin: () => void; onOpen: (id: string) => void; onNew: () => void; onWolt: (wolt: string) => void }) {
+// With a chat open the list can be collapsed (its button); Messages on the rail, or ⌘K, brings it back beside the chat.
+export function DeskList({ state, ctx, chats, current, onCollapse, onOpen, onNew, onWolt }: { state: State; ctx: Ctx; chats: Chat[]; current: string; onCollapse?: () => void; onOpen: (id: string) => void; onNew: () => void; onWolt: (wolt: string) => void }) {
   const [q, setQ] = useState(""), [alt, setAlt] = useState(false);
   useEffect(() => {
     const key = (e: KeyboardEvent) => setAlt(e.altKey), off = () => setAlt(false);
@@ -56,9 +56,9 @@ export function DeskList({ state, ctx, chats, current, pinned, onPin, onOpen, on
         {q ? <button type="button" aria-label="Clear" onClick={() => setQ("")} className="border-0 bg-transparent p-0 text-dim cursor-pointer"><X size={15} /></button>
           : <kbd className="flex-none font-mono text-[10px] text-dim border border-line rounded px-1">⌘K</kbd>}
       </label>
-      <button type="button" aria-label={pinned ? "Let the list fold away" : "Keep the list open"} aria-pressed={pinned} title={pinned ? "Pinned open: click to let it fold away" : "Keep the list open beside the chat"} onClick={onPin}
-        className={`flex-none w-9 h-9 grid place-items-center rounded-[10px] border cursor-pointer transition-colors ${pinned ? "border-acc bg-[#f0d5c8] text-acc" : "border-line bg-panel text-dim hover:border-acc hover:text-acc"}`}>{pinned ? <Pin size={16} /> : <PinOff size={16} />}</button>
       <button type="button" aria-label="New chat" title="New chat" onClick={onNew} className="flex-none w-9 h-9 grid place-items-center rounded-[10px] border border-line bg-panel text-ink cursor-pointer hover:border-acc hover:text-acc transition-colors"><SquarePen size={17} /></button>
+      {onCollapse && <button type="button" aria-label="Collapse the list" title="Collapse the list" onClick={onCollapse}
+        className="flex-none w-9 h-9 grid place-items-center rounded-[10px] border border-line bg-panel text-dim cursor-pointer hover:border-acc hover:text-acc transition-colors"><PanelLeftClose size={17} /></button>}
     </div>
     <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain py-1">
       {shown.map((c) => { const n = list.indexOf(c) + 1, busy = !c.group && !!state.working?.[c.wolt], wait = waits(c);
