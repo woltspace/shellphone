@@ -810,8 +810,14 @@ def page_html():
     """The page with its icon inside it. Phones fetch home-screen icons without your login, and behind Cloudflare
     that fetch gets the login page instead, so the icon travels in the page itself. So does the loading screen's picture:
     it shows the moment the page does, with no second trip to the room first."""
-    return (HERE / "dist" / "index.html").read_text().replace('href="/icon-180.png?v=conch"', f'href="{data_uri("icon-180.png")}"') \
-        .replace('src="/icon-512.png"', f'src="{data_uri("icon-512.png")}"').encode()
+    page = (HERE / "dist" / "index.html").read_text().replace('href="/icon-180.png?v=conch"', f'href="{data_uri("icon-180.png")}"') \
+        .replace('src="/icon-512.png"', f'src="{data_uri("icon-512.png")}"')
+    # A lodge phone shows a wolt's site beside its chat, from the lodge's own address. The page may frame that one
+    # address and nothing else; every other room keeps the page's lock as it is built (frame-src 'none').
+    base = lodge_base() if lodge_page() else ""
+    if base:
+        page = page.replace("content=\"frame-src 'none'\"", f"content=\"frame-src {base}\"")
+    return page.encode()
 
 
 def app_manifest(key=None):
@@ -1241,6 +1247,28 @@ def wolt_sessions(wolt):
                         "at": x.get("last_activity") or 0,
                         "terminal": f"{base}/tui?session={urllib.parse.quote(x['name'])}" if base.startswith("https://") else ""})
     return sorted(out, key=lambda s: -s["at"])
+
+
+_lodge_base = {"at": 0.0, "url": ""}
+
+
+def lodge_base():
+    """The lodge's own address (https://name.example), or "" when it has none or isn't answering. Asked of the lodge at
+    most once a minute; taken only when it is a plain origin (https, or this computer's own), since it goes into the page's policy as it is."""
+    if LODGE_URL:
+        found = LODGE_URL
+    else:
+        if time.time() - _lodge_base["at"] < 60:
+            return _lodge_base["url"]
+        _lodge_base["at"] = time.time()
+        try:
+            with urllib.request.urlopen(LODGE_API + "/tunnel", timeout=3) as r:
+                found = str(json.load(r).get("url") or "").rstrip("/")
+        except Exception:
+            return _lodge_base["url"]  # the lodge isn't answering: keep what it last said
+    # an https address of its own, or the lodge on this very computer (no tunnel of any kind: a phone used where the lodge runs)
+    _lodge_base["url"] = found if re.fullmatch(r"https://[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?(:\d{1,5})?|http://(127\.0\.0\.1|localhost)(:\d{1,5})?", found) else ""
+    return _lodge_base["url"]
 
 
 def lodge_apps():
@@ -1958,7 +1986,7 @@ def for_person(req, email):
             got, rx = reactions_since(int(rx) if rx.isdigit() else 0, {m["id"] for m in sent})
             if q.get("here") == ["1"]:  # the page is on screen: it sees new messages itself
                 ACTIVE[email] = time.time()
-            return reply(200, {"version": page_version(), "title": title(), "me": email, "host": host(), "members": members(), "working": working_now(), "working_in": working_in_now(), "unreachable": unreachable_now(), "seen": receipts(), "pages": pages_now(), "who": who_now(), "who_default": WHO_DEFAULT, "main": chat_main(), "looks": looks_now(), "faces": faces_now(), "names": chat_names(), **({"lodge": True, "groups": {g["thread"]: g for g in groups_now()}} if lodge_page() else {}), "reactions": got, "rx": rx, **desk_for(email), "terminals": terminals() if email and email == host() else {}, **({"layout": layout_now(), **({"active": active_wolts(), "status": wolt_statuses()} if email == host() else {})} if lodge_page() else {}), "messages": sent})
+            return reply(200, {"version": page_version(), "title": title(), "me": email, "host": host(), "members": members(), "working": working_now(), "working_in": working_in_now(), "unreachable": unreachable_now(), "seen": receipts(), "pages": pages_now(), "who": who_now(), "who_default": WHO_DEFAULT, "main": chat_main(), "looks": looks_now(), "faces": faces_now(), "names": chat_names(), **({"lodge": True, "groups": {g["thread"]: g for g in groups_now()}} if lodge_page() else {}), "reactions": got, "rx": rx, **desk_for(email), "terminals": terminals() if email and email == host() else {}, **({"layout": layout_now(), **({"active": active_wolts(), "status": wolt_statuses(), "lodge_url": lodge_base()} if email == host() else {})} if lodge_page() else {}), "messages": sent})
         if path == "/api/sessions":  # a lodge phone: one wolt's sessions, for its card (the host's own lodge: the host only)
             if not lodge_page() or email != host():
                 return reply(404, {"error": "not found"})
