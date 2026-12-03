@@ -4,6 +4,9 @@ import { Home as HomeIcon, Hammer, Menu as MenuIcon, Plus } from "lucide-react";
 import { woltFace } from "./Message";
 import type { State } from "./room";
 import { preview, type Chat } from "./Home";
+import { LodgeScene } from "./LodgeScene";
+import { QUOTES } from "./lodgeArt";
+import { useEffect, useState } from "react";
 
 export function Rail({ home, waiting, onHome, onNew, onApps, onMenu }: { home: boolean; waiting: number; onHome: () => void; onNew: () => void; onApps: () => void; onMenu: () => void }) {
   const b = "relative w-11 h-11 grid place-items-center rounded-[10px] border-0 cursor-pointer text-[#e9dfcf] hover:bg-[#3a2a1d] transition-colors";
@@ -17,7 +20,16 @@ export function Rail({ home, waiting, onHome, onNew, onApps, onMenu }: { home: b
   </nav>;
 }
 
-const part = () => { const h = new Date().getHours(); return h < 5 ? "night" : h < 12 ? "morning" : h < 18 ? "afternoon" : h < 23 ? "evening" : "night"; };
+// the lodge's own greetings, by the hour
+const greeting = () => { const h = new Date().getHours(); return h < 6 ? "the lodge never sleeps." : h < 12 ? "good morning." : h < 18 ? "the lodge" : "evening in the lodge."; };
+
+// a line of lodge lore under the greeting, a new one every few seconds
+function Quote() {
+  const [i, setI] = useState(() => Math.floor(Math.random() * QUOTES.length)), [on, setOn] = useState(true);
+  useEffect(() => { let swap = 0; const t = window.setInterval(() => { setOn(false); swap = window.setTimeout(() => { setI(Math.floor(Math.random() * QUOTES.length)); setOn(true); }, 400); }, 8000);
+    return () => { clearInterval(t); clearTimeout(swap); }; }, []);
+  return <p className="relative z-[1] m-0 mt-5 px-4 py-2.5 rounded-[10px] border border-line bg-[#f5f1e8cc] font-mono text-[12.5px] text-[#5c4d3c] transition-opacity duration-300" style={{ opacity: on ? 1 : 0 }}>» {QUOTES[i]}</p>;
+}
 
 export function LodgeHome({ state, chats, onOpen }: { state: State; chats: Chat[]; onOpen: (id: string) => void }) {
   const waiting = chats.filter((c) => c.fresh && c.last.kind === "wolt");
@@ -26,8 +38,9 @@ export function LodgeHome({ state, chats, onOpen }: { state: State; chats: Chat[
   const line = [waiting.length ? `${waiting.length} ${waiting.length === 1 ? "chat waits" : "chats wait"} on you` : "nothing waits on you",
     busy.length ? `${busy.length} ${busy.length === 1 ? "wolt is" : "wolts are"} working` : ""].filter(Boolean).join(" · ");
   return <div className="relative flex-1 h-full overflow-hidden flex flex-col items-center px-8 bg-[#ede8de]">
-    <h1 className="lodge-title mt-[11vh] mb-1.5 text-[44px] leading-[1.1] text-ink text-center">{part()} in the lodge.</h1>
-    <p className="m-0 mb-6 text-[15px] text-[#5c4d3c]">{line}</p>
+    <LodgeScene />
+    <h1 className="lodge-title relative z-[1] mt-[11vh] mb-1.5 text-[44px] leading-[1.1] text-ink text-center">{greeting()}</h1>
+    <p className="relative z-[1] m-0 mb-6 text-[15px] text-[#5c4d3c]">{line}</p>
     <div className="relative z-[1] w-full max-w-[720px] grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
       {shown.map((c) => <button key={c.id} type="button" onClick={() => onOpen(c.id)}
         className="text-left rounded-[14px] border border-line bg-panel px-3.5 py-3 cursor-pointer shadow-[0_1px_2px_#3025180d,0_4px_14px_#3025180a] hover:border-acc transition-colors">
@@ -44,6 +57,6 @@ export function LodgeHome({ state, chats, onOpen }: { state: State; chats: Chat[
           <span className="block mt-1 text-[13px] text-[#5c4d3c] line-clamp-2">{state.status?.[w]?.now || "on something"}</span>
         </button>; })}
     </div>
-    <div className="lodge-land" aria-hidden />
+    <Quote />
   </div>;
 }
