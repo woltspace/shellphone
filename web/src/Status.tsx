@@ -79,6 +79,7 @@ export function WoltBoard({ wolt, face, answer, close, fallback }: { wolt: strin
     </div>
     {html !== null ? <iframe ref={frame} title={`${wolt}'s board`} srcDoc={html} sandbox="allow-scripts" referrerPolicy="no-referrer" allow="" className="min-h-0 flex-1 border-0 bg-white" />
       : <div className="flex-1 grid place-items-center font-mono text-sm text-dim">{gone ? "No board to show right now." : "…"}</div>}
+    <div className="flex-none px-4 py-1.5 border-t border-line text-center font-mono text-[10.5px] text-dim">🔒 Sealed, like any page a wolt sends: it can't read the chat, your phone or the internet.</div>
     {say && <div className="fixed inset-0 z-[3000] flex items-end justify-center" onClick={() => setSay("")}>
       <div className="absolute inset-0 bg-[#18100a40] animate-[fadein_.12s_ease-out]" />
       <div role="dialog" aria-label="Send this?" onClick={(e) => e.stopPropagation()}

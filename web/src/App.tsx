@@ -1065,7 +1065,8 @@ export function App() {
   const trayItems = [...(trayWolt && state.status?.[trayWolt] ? [{ key: "board", label: "Board" }] : []), ...trayPages.slice(0, 8).map((p) => ({ key: "p:" + p.id, label: p.title })),
     ...(paging && !trayPages.slice(0, 8).some((p) => p.id === paging) ? [{ key: "p:" + paging, label: trayPages.find((p) => p.id === paging)?.title || "Page" }] : [])];
   const trayAt = paging ? "p:" + paging : boardOn ? "board" : "";
-  const pickTray = (key: string) => { if (key === "board") { setPaging(""); if (trayWolt) openBoard(trayWolt); } else { setBoard(null); setPaging(key.slice(2)); } };
+  const trayMemo = useRef<Record<string, string>>({});  // what each chat's tray was on, so coming back to a chat brings its tray back with it
+  const pickTray = (key: string) => { trayMemo.current[thread] = key; if (key === "board") { setPaging(""); if (trayWolt) openBoard(trayWolt); } else { setBoard(null); setPaging(key.slice(2)); } };
   const openTray = () => { setTray2(true); if (!paging && !boardOn) { if (trayPages[0]) setPaging(trayPages[0].id); else if (trayWolt && state.status?.[trayWolt]) openBoard(trayWolt); } };
   const closeTray = () => { setTray2(false); setPaging(""); setBoard(null); };
   const beside = lodgeDesk && broad && !!thread && (trayOpen || !!paging || boardOn);
@@ -1075,8 +1076,22 @@ export function App() {
   useEffect(() => {
     const id = trayPages[0]?.id || "", was = newest.current;
     newest.current = { thread, id };
-    if (was.thread === thread && id && id !== was.id && lodgeDesk && broad && trayOpen) { setBoard(null); setPaging(id); }
-  }, [thread, trayPages[0]?.id]);  // a lodge phone: every chat is you and one wolt, so no members, switches or side panel
+    if (was.thread === thread && id && id !== was.id && lodgeDesk && broad && trayOpen) { trayMemo.current[thread] = "p:" + id; setBoard(null); setPaging(id); }
+  }, [thread, trayPages[0]?.id]);
+  // each chat has its own tray: switching chat puts the tray on what that chat's was on, or else on the newest thing its wolt showed
+  const trayFor = useRef(thread);
+  useEffect(() => {
+    if (trayFor.current === thread) return;
+    trayFor.current = thread;
+    if (!lodgeDesk || !broad) return;
+    const want = trayMemo.current[thread] || "", has = !!(trayWolt && state.status?.[trayWolt]);
+    if (!thread || !trayOpen) { setPaging(""); setBoard(null); }
+    else if (want.startsWith("p:") && trayPages.some((p) => "p:" + p.id === want)) { setBoard(null); setPaging(want.slice(2)); }
+    else if (want === "board" && has) { setPaging(""); openBoard(trayWolt); }
+    else if (trayPages[0]) { setBoard(null); setPaging(trayPages[0].id); }
+    else if (has) { setPaging(""); openBoard(trayWolt); }
+    else { setPaging(""); setBoard(null); }
+  }, [thread]);  // a lodge phone: every chat is you and one wolt, so no members, switches or side panel
   const chatSheet = (docked: boolean) => (
 <ThreadSheet key={thread} docked={docked} back={docked && !roomy} startFull={chatsHome} chat={chatsHome} name={threadTitle(root)} onRename={guestMe ? undefined : (n) => renameChat(thread, n)} color={threadColor(thread)} wallpaper={docked ? undefined : threadWallpaper(thread)} title={<><ThreadHat id={thread} className="w-5 h-5 mr-1.5" />{threadTitle(root)}</>} count={(replies.get(thread) || []).length} close={() => { const was = thread; setThread((t) => (t === was ? "" : t)); }}
         sub={solo ? (() => { const list = root ? [root, ...(replies.get(thread) || [])] : [], w = chatsByWolt(root ? [root] : [], replies, state, seen)[0]?.wolt, st = w ? state.status?.[w] : undefined;
