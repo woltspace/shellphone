@@ -1,0 +1,294 @@
+// A lodge phone on a wide screen: the lodge's dark rail down the left, and a home to land on when no chat is open.
+// The same panes as on a phone (chats, a chat, a board or page), only more of them side by side.
+import { ChevronLeft, ExternalLink, RotateCw, Home as HomeIcon, Hammer, Menu as MenuIcon, List, MessageCircle, PanelLeftClose, PanelRightClose, PanelRightOpen, PawPrint, Search, SquarePen, X } from "lucide-react";
+import { woltColor, woltFace, type Ctx } from "./Message";
+import { mood } from "./WoltStrip";
+import { threadTitle } from "./Threads";
+import type { ReactNode } from "react";
+import type { State } from "./room";
+import { preview, type Chat } from "./Home";
+import { LodgeScene } from "./LodgeScene";
+import { QUOTES } from "./lodgeArt";
+import { useEffect, useRef, useState } from "react";
+import { goOf, linkOf, sealedSite } from "./pages";
+import { LinkAsk } from "./Page";
+import { SealedFrame } from "./Sealed";
+
+export type Spot = "home" | "messages" | "wolts";
+
+export function Rail({ at, waiting, onHome, onMessages, onWolts, onApps, onMenu }: { at: Spot; waiting: number; onHome: () => void; onMessages: () => void; onWolts: () => void; onApps: () => void; onMenu: () => void }) {
+  const b = (on: boolean) => `relative w-11 h-11 grid place-items-center rounded-[10px] border-0 cursor-pointer text-[#e9dfcf] hover:bg-[#3a2a1d] transition-colors ${on ? "bg-[#2a1d13]" : "bg-transparent"}`;
+  const here = (on: boolean) => on ? "page" as const : undefined;
+  return <nav aria-label="Lodge" className="flex-none w-[60px] h-full flex flex-col items-center gap-1.5 py-3 bg-[#18100a]">
+    <img src="/room-icon.png" alt="" className="w-9 h-9 rounded-full mb-2" />
+    <button type="button" aria-label="Home" title="Home" aria-current={here(at === "home")} onClick={onHome} className={b(at === "home")}><HomeIcon size={20} /></button>
+    <button type="button" aria-label={waiting ? `Messages: ${waiting} waiting on you` : "Messages"} title="Messages" aria-current={here(at === "messages")} onClick={onMessages} className={b(at === "messages")}>
+      <MessageCircle size={20} />{waiting > 0 && <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full bg-acc text-white font-mono font-semibold text-[10px] leading-4 text-center">{waiting}</span>}</button>
+    <button type="button" aria-label="Wolts" title="Your wolts" aria-current={here(at === "wolts")} onClick={onWolts} className={b(at === "wolts")}><PawPrint size={20} /></button>
+    <button type="button" aria-label="Apps" title="Apps" onClick={onApps} className={b(false)}><Hammer size={19} /></button>
+    <button type="button" aria-label="Menu" title="Menu and settings" onClick={onMenu} className={`${b(false)} mt-auto`}><MenuIcon size={20} /></button>
+  </nav>;
+}
+
+const ago = (t: number) => { const d = Date.now() / 1000 - t;
+  return d < 60 ? "now" : d < 3600 ? `${Math.floor(d / 60)}m` : d < 86400 ? `${Math.floor(d / 3600)}h` : new Date(t * 1000).toLocaleDateString(undefined, { weekday: "short" }); };
+const waits = (c: Chat) => c.fresh && c.last.kind === "wolt";
+// a chat's title, the one over its conversation: the name it was given, or else how it began
+const titled = (c: Chat) => threadTitle(c.root);
+const who = (c: Chat) => c.group ? c.group.join(", ") : c.wolt;
+// who is in a group, each name in that wolt's own colour, and "+N" for the ones that don't fit
+function Members({ names, ctx, most = 2, plain }: { names: string[]; ctx: Ctx; most?: number; plain?: boolean }) {
+  return <>{names.slice(0, most).map((w, i) => <span key={w}>{i > 0 && <span className="text-dim font-normal">, </span>}<span style={plain ? undefined : { color: woltColor(w, ctx.wolts) }}>{w}</span></span>)}
+    {names.length > most && <span className="text-dim font-normal"> +{names.length - most}</span>}</>;
+}
+
+// The order of the chats on a wide screen, and so of Alt+1…9: what waits on you first, then the rest, each newest first.
+export const deskOrder = (chats: Chat[]) => [...chats.filter(waits), ...chats.filter((c) => !waits(c))];
+
+// Messages on a wide screen: search and New chat on top, then one list of chats. Hold Alt to see each chat's number.
+// With a chat open the list can be collapsed (its button); Messages on the rail, or ⌘K, brings it back beside the chat.
+export function DeskList({ state, ctx, chats, current, onCollapse, onOpen, onNew, onWolt }: { state: State; ctx: Ctx; chats: Chat[]; current: string; onCollapse?: () => void; onOpen: (id: string) => void; onNew: () => void; onWolt: (wolt: string) => void }) {
+  const [q, setQ] = useState(""), [alt, setAlt] = useState(false);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => setAlt(e.altKey), off = () => setAlt(false);
+    window.addEventListener("keydown", key); window.addEventListener("keyup", key); window.addEventListener("blur", off);
+    return () => { window.removeEventListener("keydown", key); window.removeEventListener("keyup", key); window.removeEventListener("blur", off); };
+  }, []);
+  const list = deskOrder(chats), find = q.trim().toLowerCase();
+  const name = (c: Chat) => c.group ? c.group.join(", ") : c.wolt;
+  const shown = find ? list.filter((c) => name(c).toLowerCase().includes(find) || titled(c).toLowerCase().includes(find) || preview(c.last).toLowerCase().includes(find)) : list;
+  const strangers = find ? state.members.wolts.filter((w) => !w.paused && w.wolt.toLowerCase().includes(find) && !chats.some((c) => c.wolt === w.wolt)) : [];
+  return <aside aria-label="Messages" className="flex-none w-[320px] h-full flex flex-col border-r border-line bg-paper">
+    <div className="flex-none px-3 pt-2.5 pb-2.5 border-b border-line">
+      <div className="flex items-center gap-1.5 mb-2">
+        <h2 className="flex-1 m-0 pl-0.5 font-mono font-semibold text-[15px] text-ink">Messages</h2>
+      <button type="button" aria-label="New chat" title="New chat" onClick={onNew} className="flex-none w-8 h-8 grid place-items-center rounded-[10px] border border-line bg-panel text-ink cursor-pointer hover:border-acc hover:text-acc transition-colors"><SquarePen size={17} /></button>
+      {onCollapse && <button type="button" aria-label="Collapse the list" title="Collapse the list" onClick={onCollapse}
+        className="flex-none w-8 h-8 grid place-items-center rounded-[10px] border border-line bg-panel text-dim cursor-pointer hover:border-acc hover:text-acc transition-colors"><PanelLeftClose size={17} /></button>}
+      </div>
+      <div className="flex">
+      <label className="flex-1 min-w-0 flex items-center gap-2 h-9 px-2.5 rounded-[10px] bg-panel border border-line focus-within:border-acc">
+        <Search size={15} className="text-dim flex-none" />
+        <input data-chat-search value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search"
+          onKeyDown={(e) => { if (e.key === "Escape") { setQ(""); e.currentTarget.blur(); } if (e.key === "Enter" && shown[0]) { onOpen(shown[0].id); setQ(""); e.currentTarget.blur(); } }}
+          className="flex-1 min-w-0 border-0 outline-0 bg-transparent text-[14px]" />
+        {q ? <button type="button" aria-label="Clear" onClick={() => setQ("")} className="border-0 bg-transparent p-0 text-dim cursor-pointer"><X size={15} /></button>
+          : <kbd className="flex-none font-mono text-[10px] text-dim border border-line rounded px-1">⌘K</kbd>}
+      </label>
+      </div>
+    </div>
+    <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain py-1">
+      {shown.map((c) => { const n = list.indexOf(c) + 1, busy = !c.group && !!state.working?.[c.wolt], wait = waits(c);
+        return <button key={c.id} type="button" onClick={() => onOpen(c.id)} aria-current={c.id === current ? "true" : undefined}
+          className={`w-[calc(100%-12px)] mx-1.5 flex items-center gap-2.5 px-2 py-1.5 rounded-[10px] border-0 text-left cursor-pointer transition-colors ${c.id === current ? "bg-[#f0d5c8]" : "bg-transparent hover:bg-[#18100a0d]"}`}>
+          <span className="relative flex-none w-8 h-8">
+            {c.group ? c.group.slice(0, 2).map((w, i) => <img key={w} src={woltFace(w)} alt="" className={`pixel absolute top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-paper ring-2 ring-paper ${i ? "left-3" : "left-0 z-[1]"}`} />)
+              : <img src={woltFace(c.wolt)} alt="" className="pixel w-8 h-8" />}
+            {(busy || wait) && <i title={wait ? "waiting on you" : "working"} className={`absolute -right-0.5 -bottom-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-paper ${wait ? "bg-[#d99a1e]" : "bg-[#2f9e5b]"}`} />}
+          </span>
+          <span className="flex-1 min-w-0">
+            <span className="flex items-baseline gap-2">
+              <b className={`flex-none max-w-[70%] truncate font-mono text-[13px] ${c.fresh ? "" : "font-semibold"}`} style={c.group ? undefined : { color: woltColor(c.wolt, ctx.wolts) }}>{c.group ? <Members names={c.group} ctx={ctx} /> : c.wolt}</b>
+              {titled(c) && <span className="min-w-0 truncate text-[12px] text-dim">{titled(c)}</span>}
+              <small className="ml-auto flex-none font-mono text-[10.5px] text-dim">{alt && n <= 9 ? <kbd className="px-1 rounded border border-acc text-acc">{n}</kbd> : ago(c.last.at)}</small></span>
+            <span className={`block truncate text-[12.5px] leading-snug ${c.fresh ? "text-ink font-medium" : "text-dim"}`}>
+              {c.last.kind === "human" ? "You: " : c.group && c.last.kind === "wolt" ? c.last.wolt + ": " : ""}{preview(c.last).slice(0, 160)}</span>
+          </span>
+        </button>; })}
+      {strangers.map((w) => <button key={w.wolt} type="button" onClick={() => { setQ(""); onWolt(w.wolt); }}
+        className="w-[calc(100%-12px)] mx-1.5 flex items-center gap-2.5 px-2 py-1.5 rounded-[10px] border-0 bg-transparent hover:bg-[#18100a0d] text-left cursor-pointer">
+        <img src={woltFace(w.wolt, w.creature)} alt="" className="pixel flex-none w-8 h-8" />
+        <span className="flex-1 min-w-0"><b className="block truncate font-mono text-[13px]" style={{ color: woltColor(w.wolt, ctx.wolts) }}>{w.wolt}</b><span className="block text-[12.5px] text-dim">Start a chat</span></span></button>)}
+      {!shown.length && !strangers.length && <p className="text-center text-dim font-mono text-xs mt-6 px-6">{find ? `Nothing for “${q.trim()}”` : "No chats yet. Start one with the pencil."}</p>}
+    </div>
+  </aside>;
+}
+
+// The chats on your desk right now, as tabs over the open one: a face, a name, a dot for working or waiting on you.
+// The list beside it stays the whole inbox; a chat you open joins the tabs, × (or a middle click) takes it off.
+export function ChatTabs({ tabs, current, state, ctx, onOpen, onClose }: { tabs: Chat[]; current: string; state: State; ctx: Ctx; onOpen: (id: string) => void; onClose: (id: string) => void }) {
+  return <div role="tablist" aria-label="Open chats" className="flex-none flex items-end h-9 px-2 overflow-x-auto overflow-y-hidden [scrollbar-width:none] bg-[#d9d0c0] border-b border-[#c4b89e] shadow-[inset_0_-1px_0_#18100a0a]">
+    {tabs.map((c, i) => { const on = c.id === current, busy = !c.group && !!state.working?.[c.wolt], wait = waits(c), afterOn = i > 0 && tabs[i - 1].id === current;
+      return <div key={c.id} role="tab" aria-selected={on} tabIndex={0} title={c.group ? c.group.join(", ") : c.wolt}
+        onClick={() => onOpen(c.id)} onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onClose(c.id); } }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(c.id); } }}
+        className={`group relative flex-[0_1_180px] min-w-[92px] h-[30px] flex items-center gap-2 pl-2.5 pr-1.5 cursor-pointer select-none transition-colors ${on
+          ? "bg-paper rounded-t-[8px] border border-b-0 border-[#c4b89e] -mb-px h-[31px] shadow-[inset_0_2px_0_var(--color-acc)]"
+          : `hover:bg-[#f5f1e866] rounded-t-[8px] ${i > 0 && !afterOn ? "before:absolute before:left-0 before:top-2 before:bottom-2 before:w-px before:bg-[#18100a26]" : ""}`}`}>
+        <span className="relative flex-none w-[18px] h-[18px]"><img src={woltFace(c.group ? c.group[0] : c.wolt)} alt="" className={`pixel w-[18px] h-[18px] ${on ? "" : "opacity-80"}`} />
+          {(busy || wait) && <i className={`absolute -right-1 -bottom-1 w-2 h-2 rounded-full ring-2 ${on ? "ring-paper" : "ring-[#d9d0c0]"} ${wait ? "bg-[#d99a1e]" : "bg-[#2f9e5b]"}`} />}</span>
+        <span className={`min-w-0 flex-1 truncate font-mono text-[12px] ${on ? "font-semibold" : c.fresh ? "font-semibold text-ink" : "text-[#5c4d3c]"}`} style={on && !c.group ? { color: woltColor(c.wolt, ctx.wolts) } : undefined}>{c.group ? <Members names={c.group} ctx={ctx} plain={!on} /> : c.wolt}{titled(c) && <span className="font-normal text-dim"> · {titled(c)}</span>}</span>
+        <button type="button" aria-label="Close this tab" title="Close tab" onClick={(e) => { e.stopPropagation(); onClose(c.id); }}
+          className={`flex-none w-5 h-5 grid place-items-center rounded-md border-0 bg-transparent text-dim cursor-pointer hover:bg-[#18100a14] hover:text-ink ${on ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}><X size={13} /></button>
+      </div>; })}
+  </div>;
+}
+
+// The tray beside a chat: what that wolt has to show you, one tab each. Its board, then the pages it sent in this chat.
+export type TrayItem = { key: string; label: string };
+// Its controls are its own: one button tucks the tray to the edge (and Alt+\ does too), and with more tabs than fit, a
+// menu lists them all, to pick one or to take one off the tray.
+export function TrayTabs({ items, at, wolt, site, sheet, onPick, onMin, onDrop }: { items: TrayItem[]; at: string; wolt: string; site?: boolean; sheet?: boolean; onPick: (key: string) => void; onMin: () => void; onDrop: (key: string) => void }) {
+  const [menu, setMenu] = useState(false), box = useRef<HTMLDivElement>(null);
+  useEffect(() => {  // the menu closes on a click anywhere else, or Escape
+    if (!menu) return;
+    const out = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setMenu(false); }, key = (e: KeyboardEvent) => { if (e.key === "Escape") setMenu(false); };
+    addEventListener("mousedown", out); addEventListener("keydown", key);
+    return () => { removeEventListener("mousedown", out); removeEventListener("keydown", key); };
+  }, [menu]);
+  const ctl = "flex-none w-7 h-7 grid place-items-center rounded-md border-0 bg-transparent text-dim cursor-pointer hover:bg-[#18100a14] hover:text-ink";
+  return <div role="tablist" aria-label={wolt ? `What ${wolt} shows you` : "Beside the chat"} className={`relative flex-none flex items-center gap-1 ${sheet ? "h-11 pl-0.5" : "h-9 pl-2"} pr-1 bg-[#d9d0c0] border-b border-[#c4b89e]`}>
+    {sheet && <button type="button" aria-label="Back to the chat" onClick={onMin} className="flex-none w-9 h-10 grid place-items-center border-0 bg-transparent text-acc cursor-pointer"><ChevronLeft size={24} /></button>}
+    {wolt && (site
+      ? <button type="button" role="tab" aria-selected={at === "site"} title={`${wolt}'s site`} onClick={() => onPick("site")}
+          className={`flex-none inline-flex items-center gap-1.5 h-7 pl-1 pr-2 mr-0.5 rounded-md border-0 font-mono text-[12px] cursor-pointer transition-colors ${at === "site" ? "bg-paper text-ink font-semibold shadow-[0_1px_2px_#18100a1f]" : "bg-transparent text-[#5c4d3c] font-semibold hover:bg-[#f5f1e866]"}`}>
+          <img src={woltFace(wolt)} alt="" className="pixel w-5 h-5" />Site</button>
+      : <img src={woltFace(wolt)} alt="" className="pixel flex-none w-5 h-5 mx-1" />)}
+    <div className="min-w-0 flex-1 flex items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+      {items.filter((t) => t.key !== "site").map((t) => <button key={t.key} type="button" role="tab" aria-selected={t.key === at} title={t.label} onClick={() => onPick(t.key)}
+        className={`flex-none max-w-[170px] truncate h-7 px-2.5 rounded-md border-0 font-mono text-[12px] cursor-pointer transition-colors ${t.key === at ? "bg-paper text-ink font-semibold shadow-[0_1px_2px_#18100a1f]" : "bg-transparent text-[#5c4d3c] hover:bg-[#f5f1e866]"}`}>{t.label}</button>)}
+    </div>
+    {items.length > 1 && <button type="button" aria-label="All the tray's tabs" aria-expanded={menu} title="All tabs" onClick={() => setMenu(!menu)} className={`${ctl} ${menu ? "bg-[#18100a14] text-ink" : ""}`}><List size={15} /></button>}
+    {!sheet && <button type="button" aria-label="Tuck the tray away" title="Tuck away (Alt+\\)" onClick={onMin} className={ctl}><PanelRightClose size={16} /></button>}
+    {menu && <><div ref={box} role="menu" className="absolute right-1.5 top-[38px] z-[41] w-[280px] max-h-[60vh] overflow-y-auto py-1 rounded-[10px] border border-line bg-panel shadow-[0_8px_30px_#18100a33]">
+        {items.map((t) => <div key={t.key} className={`flex items-center gap-1 mx-1 pl-2.5 pr-1 rounded-md ${t.key === at ? "bg-[#f0d5c8]" : "hover:bg-[#18100a0d]"}`}>
+          <button type="button" role="menuitem" onClick={() => { setMenu(false); onPick(t.key); }} className={`min-w-0 flex-1 py-1.5 border-0 bg-transparent text-left truncate font-mono text-[12.5px] cursor-pointer ${t.key === at ? "font-semibold text-ink" : "text-[#5c4d3c]"}`}>{t.label}</button>
+          {t.key.startsWith("p:") && <button type="button" aria-label={`Take ${t.label} off the tray`} title="Take off the tray" onClick={() => onDrop(t.key)} className={ctl}><X size={13} /></button>}
+        </div>)}
+      </div></>}
+  </div>;
+}
+
+// The tray tucked away: a slim strip at the edge with the one button that brings it back.
+export function TrayRail({ wolt, onOpen }: { wolt: string; onOpen: () => void }) {
+  return <div className="flex-none w-9 h-full flex flex-col items-center gap-2 pt-1 border-l border-[#b3a68c] bg-[#d9d0c0]">
+    <button type="button" aria-label="Open the tray" title={`What ${wolt || "this wolt"} shows you (Alt+\\)`} onClick={onOpen}
+      className="w-7 h-7 grid place-items-center rounded-md border-0 bg-transparent text-dim cursor-pointer hover:bg-[#f5f1e899] hover:text-ink"><PanelRightOpen size={16} /></button>
+    {wolt && <img src={woltFace(wolt)} alt="" className="pixel w-5 h-5 opacity-70" />}
+  </div>;
+}
+
+// A wolt's site in the tray, as it is: the real pages, live from the host's own lodge, with their styles, scripts and
+// anything else they load, reloading as the wolt edits them. Trusted, as the lodge itself shows a wolt's site: what
+// runs there runs as the host does on their lodge. It keeps its own login there and can't take this page anywhere.
+export function TrustedSite({ base, wolt }: { base: string; wolt: string }) {
+  const [n, setN] = useState(0);
+  const url = `${base}/wolt/${encodeURIComponent(wolt)}/site/`;
+  const b = "flex-none h-7 px-2 inline-flex items-center gap-1 rounded-md border-0 bg-transparent font-mono text-[11.5px] text-dim cursor-pointer no-underline hover:bg-[#18100a14] hover:text-ink";
+  return <div className="absolute inset-0 flex flex-col bg-paper">
+    <div className="flex-none flex items-center gap-1 h-9 pl-3 pr-1.5 border-b border-line bg-panel">
+      <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-dim">{wolt}'s site · live from your lodge</span>
+      <button type="button" onClick={() => setN(n + 1)} className={b} title="Back to the site's front page, loaded again"><RotateCw size={13} />reload</button>
+      <a href={url} target="_blank" rel="noopener noreferrer" className={b} title="In a tab of its own"><ExternalLink size={13} />new tab</a>
+    </div>
+    <iframe key={n} src={url} title={`${wolt}'s site`} sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads" referrerPolicy="no-referrer" className="min-h-0 flex-1 w-full border-0 bg-white" />
+    <div className="flex-none px-4 py-1.5 border-t border-line text-center font-mono text-[10.5px] text-dim">Your own wolt's site, shown as your lodge shows it. Blank? Open it in a new tab once, to sign in to your lodge there.</div>
+  </div>;
+}
+
+// A wolt's site in the tray: one page of it at a time, fetched by the phone's server from the lodge and drawn sealed, like
+// its board. It keeps itself fresh while it is on screen, a link to another page of the same site opens that page here,
+// and the whole site, with everything a sealed page can't load, is one tap away in a tab of its own.
+export function SiteView({ wolt, full }: { wolt: string; full?: string }) {
+  const [page, setPage] = useState("index.html"), [html, setHtml] = useState<string | null>(null), [gone, setGone] = useState(false), [ask, setAsk] = useState("");
+  const frame = useRef<HTMLIFrameElement>(null), have = useRef<string | null>(null);
+  useEffect(() => {
+    // one look at a time, and none left over from the page before: an answer that comes late can't redraw what was replaced
+    const end = new AbortController(); let busy = false;
+    const load = () => {
+      if (busy || document.visibilityState !== "visible") return;
+      busy = true;
+      fetch(`/api/site?wolt=${encodeURIComponent(wolt)}&page=${encodeURIComponent(page)}`, { cache: "no-store", signal: end.signal }).then((r) => r.ok ? r.json() : Promise.reject()).then((d) => {
+        if (end.signal.aborted) return;
+        setGone(false);
+        if (d.html !== have.current) { have.current = d.html; setHtml(sealedSite(d.html || "", page)); }  // redrawn only when the wolt changed it
+      }).catch(() => { if (!end.signal.aborted && have.current === null) setGone(true); }).finally(() => { busy = false; });
+    };
+    have.current = null; setHtml(null); setGone(false); load();
+    const t = window.setInterval(load, 3000);
+    return () => { end.abort(); clearInterval(t); };
+  }, [wolt, page]);
+  useEffect(() => {
+    const hear = (e: MessageEvent) => {
+      const d = e.data;
+      if (!frame.current || e.source !== frame.current.contentWindow || !d || d.shellphone !== 1) return;  // only this frame
+      const go = goOf(d), link = linkOf(d);
+      if (go) setPage(go); else if (link) setAsk(link);
+    };
+    addEventListener("message", hear);
+    return () => removeEventListener("message", hear);
+  }, []);
+  const b = "flex-none h-7 px-2 inline-flex items-center gap-1 rounded-md border-0 bg-transparent font-mono text-[11.5px] text-dim cursor-pointer no-underline hover:bg-[#18100a14] hover:text-ink";
+  return <div className="absolute inset-0 flex flex-col bg-paper">
+    <div className="flex-none flex items-center gap-1 h-9 pl-3 pr-1.5 border-b border-line bg-panel">
+      {page !== "index.html" && <button type="button" onClick={() => setPage("index.html")} className={b} title="The site's front page">⌂</button>}
+      <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-dim">{wolt}'s site{page !== "index.html" ? ` · ${page}` : ""}</span>
+      {full && <a href={full + (page === "index.html" ? "" : page)} target="_blank" rel="noopener noreferrer" className={b} title="The whole site, in a tab of its own"><ExternalLink size={13} />full site</a>}
+    </div>
+    {html !== null ? <SealedFrame ref={frame} title={`${wolt}'s site`} html={html} className="min-h-0 flex-1 border-0 bg-white" />
+      : <div className="flex-1 grid place-items-center px-8 text-center font-mono text-sm text-dim">{gone ? (page === "index.html" ? `${wolt} has no site page to show here yet.` : "That page isn't there.") : "…"}</div>}
+    <div className="flex-none px-4 py-1.5 border-t border-line text-center font-mono text-[10.5px] text-dim">🔒 Sealed copy, with the site's own styles and pictures. Scripts in other files, fonts and anything from another address don't load here.</div>
+    {ask && <LinkAsk url={ask} close={() => setAsk("")} />}
+  </div>;
+}
+
+// Your wolts, all of them, in their pixel scene: who is working, who is idle, who waits on you. A tap opens that wolt's chat.
+export function WoltsPage({ state, ctx, chats, strip, onWolt }: { state: State; ctx: Ctx; chats: Chat[]; strip: ReactNode; onWolt: (wolt: string) => void }) {
+  const wolts = [...state.members.wolts].sort((a, b) => Number(mood(b, state).busy) - Number(mood(a, state).busy) || Number(mood(b, state).awake) - Number(mood(a, state).awake) || a.wolt.localeCompare(b.wolt));
+  return <div className="flex-1 min-w-0 h-full overflow-y-auto bg-[#ede8de]">
+    <div className="[&_*]:max-w-none">{strip}</div>
+    <div className="max-w-[1100px] mx-auto px-8 py-6">
+      <h1 className="lodge-title m-0 text-[32px] leading-tight text-ink">your wolts</h1>
+      <p className="m-0 mt-1 mb-5 text-[14px] text-[#5c4d3c]">{wolts.length} in the lodge · {wolts.filter((w) => mood(w, state).busy).length} working now</p>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
+        {wolts.map((w) => { const m = mood(w, state), wait = chats.some((c) => c.wolt === w.wolt && waits(c)), color = woltColor(w.wolt, ctx.wolts);
+          return <button key={w.wolt} type="button" onClick={() => onWolt(w.wolt)}
+            className={`block w-full min-w-0 text-center rounded-[14px] border border-line bg-panel px-3 pt-4 pb-3 cursor-pointer shadow-[0_1px_2px_#3025180d,0_4px_14px_#3025180a] hover:border-acc hover:-translate-y-0.5 transition ${m.awake ? "" : "opacity-70"}`}>
+            <img src={woltFace(w.wolt, w.creature)} alt="" className={`pixel w-16 h-16 mx-auto ${m.busy ? "gnaw-img" : m.awake ? "idle-bob" : ""}`} />
+            <b className="block mt-2 truncate font-mono text-[13px]" style={{ color }}>{w.wolt}</b>
+            <span className={`block font-mono text-[11px] ${wait ? "text-[#b9800f]" : m.busy ? "text-[#2f9e5b]" : "text-dim"}`}>{wait ? "waiting on you" : m.word}</span>
+          </button>; })}
+      </div>
+    </div>
+  </div>;
+}
+
+// the lodge's own greetings, by the hour
+const greeting = () => { const h = new Date().getHours(); return h < 6 ? "the lodge never sleeps." : h < 12 ? "good morning." : h < 18 ? "the lodge" : "evening in the lodge."; };
+
+// a line of lodge lore under the greeting, a new one every few seconds
+function Quote() {
+  const [i, setI] = useState(() => Math.floor(Math.random() * QUOTES.length)), [on, setOn] = useState(true);
+  useEffect(() => { let swap = 0; const t = window.setInterval(() => { setOn(false); swap = window.setTimeout(() => { setI(Math.floor(Math.random() * QUOTES.length)); setOn(true); }, 400); }, 8000);
+    return () => { clearInterval(t); clearTimeout(swap); }; }, []);
+  return <p className="relative z-[1] m-0 mt-5 px-4 py-2.5 rounded-[10px] border border-line bg-[#f5f1e8cc] font-mono text-[12.5px] text-[#5c4d3c] transition-opacity duration-300" style={{ opacity: on ? 1 : 0 }}>» {QUOTES[i]}</p>;
+}
+
+export function LodgeHome({ state, chats, onOpen }: { state: State; chats: Chat[]; onOpen: (id: string) => void }) {
+  const waiting = chats.filter((c) => c.fresh && c.last.kind === "wolt");
+  const busy = Object.keys(state.working || {});
+  const shown = waiting.slice(0, 6), names = (c: Chat) => c.group ? c.group.join(", ") : c.wolt;
+  const line = [waiting.length ? `${waiting.length} ${waiting.length === 1 ? "chat waits" : "chats wait"} on you` : "nothing waits on you",
+    busy.length ? `${busy.length} ${busy.length === 1 ? "wolt is" : "wolts are"} working` : ""].filter(Boolean).join(" · ");
+  return <div className="relative flex-1 h-full overflow-hidden flex flex-col items-center px-8 bg-[#ede8de]">
+    <LodgeScene />
+    <h1 className="lodge-title relative z-[1] mt-[11vh] mb-1.5 text-[44px] leading-[1.1] text-ink text-center">{greeting()}</h1>
+    <p className="relative z-[1] m-0 mb-6 text-[15px] text-[#5c4d3c]">{line}</p>
+    <div className="relative z-[1] w-full max-w-[720px] grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] items-start gap-3">
+      {shown.map((c) => <button key={c.id} type="button" onClick={() => onOpen(c.id)}
+        className="block w-full min-w-0 text-left rounded-[14px] border border-line bg-panel px-3.5 py-3 cursor-pointer shadow-[0_1px_2px_#3025180d,0_4px_14px_#3025180a] hover:border-acc transition-colors">
+        <span className="block font-mono font-semibold text-[10.5px] tracking-[.1em] uppercase text-[#c98b2a]">waiting on you</span>
+        <span className="flex items-center gap-2 mt-1.5"><img src={woltFace(c.group ? c.group[0] : c.wolt)} alt="" className="pixel w-7 h-7 flex-none" />
+          <b className="min-w-0 truncate font-mono text-[13px]">{names(c)}</b></span>
+        <span className="mt-1 text-[13px] leading-snug text-[#5c4d3c] line-clamp-2 break-words">{preview(c.last).slice(0, 200)}</span>
+      </button>)}
+      {busy.filter((w) => !shown.some((c) => c.wolt === w)).slice(0, Math.max(0, 6 - shown.length)).map((w) => { const c = chats.find((x) => x.wolt === w);
+        return <button key={w} type="button" disabled={!c} onClick={() => c && onOpen(c.id)}
+          className="block w-full min-w-0 text-left rounded-[14px] border border-line bg-panel px-3.5 py-3 cursor-pointer disabled:cursor-default shadow-[0_1px_2px_#3025180d,0_4px_14px_#3025180a] enabled:hover:border-acc transition-colors">
+          <span className="block font-mono font-semibold text-[10.5px] tracking-[.1em] uppercase text-[#3a6644]">working</span>
+          <span className="flex items-center gap-2 mt-1.5"><img src={woltFace(w)} alt="" className="pixel w-7 h-7 flex-none" /><b className="min-w-0 truncate font-mono text-[13px]">{w}</b></span>
+          <span className="mt-1 text-[13px] leading-snug text-[#5c4d3c] line-clamp-2 break-words">{(state.status?.[w]?.now || "on something").slice(0, 200)}</span>
+        </button>; })}
+    </div>
+    <Quote />
+  </div>;
+}

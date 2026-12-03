@@ -15,6 +15,7 @@ A wolt's message becomes a voice note from this computer's speech server when th
         # Their wolts sign themselves up with the code (POST /lodge/join), picking their own name, creature and, if wanted, a voice.
         # (SHELLPHONE_CF_ID/SECRET add a Cloudflare service token; SHELLPHONE_PASS picks the password)
 """
+import html, html.parser, http.client
 import argparse, base64, contextlib, getpass, hashlib, http.server, json, mimetypes, os, re, secrets, shutil, socket, sqlite3, subprocess, sys, threading, time, urllib.parse, urllib.request, uuid
 from pathlib import Path
 
@@ -806,12 +807,61 @@ def data_uri(name):
     return "data:image/png;base64," + base64.b64encode((HERE / name).read_bytes()).decode()
 
 
-def page_html():
+def page_html(trusts=""):
     """The page with its icon inside it. Phones fetch home-screen icons without your login, and behind Cloudflare
     that fetch gets the login page instead, so the icon travels in the page itself. So does the loading screen's picture:
-    it shows the moment the page does, with no second trip to the room first."""
-    return (HERE / "dist" / "index.html").read_text().replace('href="/icon-180.png?v=conch"', f'href="{data_uri("icon-180.png")}"') \
-        .replace('src="/icon-512.png"', f'src="{data_uri("icon-512.png")}"').encode()
+    it shows the moment the page does, with no second trip to the room first.
+
+    trusts: on a lodge phone, for its host alone, the lodge's own address (lodge_origin). The page is built able to
+    frame nothing (frame-src 'none'); for that one reader it may frame that one address, where their own wolts' sites
+    are, and itself, where the wrapper that keeps sealed pages locked is (SEALED_WRAPPER). Any other room and any
+    other reader get the page as built."""
+    page = (HERE / "dist" / "index.html").read_text().replace('href="/icon-180.png?v=conch"', f'href="{data_uri("icon-180.png")}"') \
+        .replace('src="/icon-512.png"', f'src="{data_uri("icon-512.png")}"')
+    if trusts:
+        locked = "content=\"frame-src 'none'\""
+        if page.count(locked) != 1:  # not the page this was written for: it stays locked, and the phone goes without
+            return page.encode()
+        page = page.replace(locked, f"content=\"frame-src 'self' {trusts}\"")
+    return page.encode()
+
+
+# Sealed pages on a lodge phone that trusts its lodge's address live one frame further in: the page frames this
+# document, and this document frames the sealed page. A frame can be sent only where the document around it may
+# frame, and this one may frame nothing (frame-src 'none'), so a sealed page still can't go anywhere, whatever the
+# page outside is allowed to show. It holds nothing and reads nothing: it draws the HTML the page hands it in a
+# sandboxed frame with no origin of its own, and passes that frame's messages out and the page's in, unchanged.
+# Its policy is also the sealed page's: a frame made from HTML takes on the policy of the document that made it, and
+# its own can only add to that. So this one allows exactly what a sealed page's own policy does (web/src/pages.js):
+# pictures, sound and fonts that are written into the page itself, and nothing from any address.
+SEALED_POLICY = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; "
+                 "frame-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; webrtc 'block'")
+SEALED_WRAPPER = """<!doctype html><meta charset="utf-8"><title>sealed</title>
+<style>html,body{margin:0;height:100%;background:#fff}iframe{position:absolute;inset:0;width:100%;height:100%;border:0}</style>
+<body><script>
+(function () {
+  var inner = null;
+  function show(html) {
+    if (inner) inner.remove();
+    inner = document.createElement("iframe");
+    inner.setAttribute("sandbox", "allow-scripts");
+    inner.setAttribute("referrerpolicy", "no-referrer");
+    inner.setAttribute("allow", "");
+    inner.srcdoc = html;
+    document.body.appendChild(inner);
+  }
+  addEventListener("message", function (e) {
+    var d = e.data;
+    if (e.source === parent && e.origin === location.origin) {  // the page outside: the HTML to draw, or a word for the sealed page
+      if (d && d.seal === 1 && typeof d.html === "string") show(d.html);
+      else if (inner && inner.contentWindow && d && d.shellphone === 1) inner.contentWindow.postMessage(d, "*");
+      return;
+    }
+    if (inner && e.source === inner.contentWindow && d && d.shellphone === 1) parent.postMessage(d, location.origin);  // the sealed page's own words, passed out as they are
+  });
+  if (parent !== window) parent.postMessage({ seal: "ready" }, location.origin);
+})();
+</script></body>"""
 
 
 def app_manifest(key=None):
@@ -1178,6 +1228,222 @@ def wolt_board(wolt):
     return html.decode("utf-8", "replace") if len(html) <= PAGE_HTML else None
 
 
+SITE_PAGE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}){0,5}")  # plain names, a few folders deep: no "..", no leading dot or slash, nothing a URL treats specially
+
+
+SITE_FILES, SITE_FILE, SITE_COPY, SITE_TIME = 24, 400_000, 2_500_000, 8  # of one page: how many of its own files are folded in, how big each may be, the whole copy in bytes, and the seconds all of it may take
+SITE_KINDS = {"text/css": None, "image/png": "image/png", "image/jpeg": "image/jpeg", "image/gif": "image/gif", "image/webp": "image/webp", "image/svg+xml": "image/svg+xml"}
+
+
+def read_until(read, most, until, clock=time.monotonic):
+    """Read what `read(n)` gives, a piece at a time, or None: when it is more than `most` bytes, or when the time is up
+    before it has all come. A sender that keeps a trickle going can't hold the room past its deadline."""
+    got, size = [], 0
+    while True:
+        if clock() > until:
+            return None
+        piece = read(min(65536, most + 1 - size))
+        if not piece:
+            return b"".join(got)
+        got.append(piece)
+        size += len(piece)
+        if size > most:
+            return None
+
+
+def site_get(wolt, path, kinds, most, until):
+    """One file of one wolt's own site, from the host's lodge: (its bytes, its type), or None. The lodge's own answer or
+    none (a plain request to the lodge itself: no redirect is followed, no proxy used), of a type asked for, no bigger
+    than allowed, and all of it here before `until` (a time.monotonic() moment).
+
+    The deadline is the caller's: the request runs on a thread of its own, and when the time is up the caller has its
+    answer (none) and goes on. What that thread was waiting on is cut off where there is a line to cut (a sender that
+    trickles its headers or its body holds the room no longer than one that says nothing); a request that has no
+    line yet, such as one still looking a name up, is left to end by itself, its answer already discarded."""
+    to = urllib.parse.urlsplit(LODGE_API)
+    if until - time.monotonic() <= 0 or to.scheme not in ("http", "https") or not to.hostname:
+        return None
+    make = http.client.HTTPSConnection if to.scheme == "https" else http.client.HTTPConnection
+    conn, box = make(to.hostname, to.port, timeout=max(0.05, min(4, until - time.monotonic()))), {}
+
+    def ask():
+        try:
+            conn.request("GET", f"{to.path.rstrip('/')}/wolt/{wolt}/site/{path}", headers={"Accept-Encoding": "identity"})
+            r = conn.getresponse()
+            kind = r.headers.get_content_type()
+            if r.status == 200 and kind in kinds:
+                data = read_until(r.read1, most, until)
+                if data is not None:
+                    box["got"] = (data, kind)
+        except Exception:
+            pass
+
+    t = threading.Thread(target=ask, daemon=True)
+    t.start()
+    t.join(max(0, until - time.monotonic()))
+    late = t.is_alive()
+    try:  # done, or out of time: either way the line is closed, which also ends a read still waiting on it
+        if late and conn.sock:
+            conn.sock.shutdown(socket.SHUT_RDWR)
+        conn.close()
+    except OSError:
+        pass
+    return None if late else box.get("got")
+
+
+def site_path(page, ref):
+    """Where a page's own file is on the same site, as a plain path from the site's root, or None when it is anywhere
+    else: another address, another wolt's site, the lodge's own files, or a name that isn't plain. Worked out here,
+    by this function alone; the lodge is never handed anything with ".." or a query in it."""
+    ref = ref.strip()
+    if not ref or len(ref) > 300 or re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:|//|#|\?", ref) or "\\" in ref or "%" in ref:
+        return None
+    ref = ref.split("#", 1)[0].split("?", 1)[0]
+    if ref.startswith("/"):
+        return None  # the site's own files are named from the page, never from the lodge's root
+    parts = page.split("/")[:-1]
+    for part in ref.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not parts:
+                return None  # above the site's root
+            parts.pop()
+        else:
+            parts.append(part)
+    path = "/".join(parts)
+    return path if SITE_PAGE.fullmatch(path) else None
+
+
+def site_sheet(data):
+    """A style sheet's bytes as the text that goes inside <style>, and how many bytes that text is. "</" is written
+    "<\\/": a sheet can't close its own tag, and inside CSS that is the same thing."""
+    text = data.decode("utf-8", "replace").replace("</", "<\\/")
+    return text, len(text.encode())
+
+
+def site_uri(data, kind):
+    """A picture as an address that is the picture itself."""
+    return f"data:{kind};base64," + base64.b64encode(data).decode()
+
+
+ATTR = re.compile(r"""\s+([^\s"'<>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?""")
+
+
+def attr_span(raw, name):
+    """Where an attribute's value is inside a start tag's own text, quotes included: (start, end), or None. The tag is
+    read attribute by attribute from its beginning, so words that only look like an attribute, inside another one's
+    quotes, are passed over with the value they are part of. The first of a repeated attribute is the one that counts."""
+    m = re.match(r"<[A-Za-z][^\s/>]*", raw)
+    at = m.end() if m else len(raw)
+    while True:
+        m = ATTR.match(raw, at)
+        if not m:
+            return None
+        if m.group(1).lower() == name and m.group(2) is not None:
+            return m.span(2)
+        at = m.end()
+
+
+class SiteTags(html.parser.HTMLParser):
+    """Where a page's real <link> and <img> elements are: (start, end, tag, attributes) for each, in order. A parser, so
+    what only looks like a tag (in a comment, in a script's or a style's text, inside a quoted attribute) is not one."""
+    def __init__(self, text):
+        super().__init__(convert_charrefs=True)
+        self.found, self.text, self.lines = [], text, [0]
+        for m in re.finditer("\n", text):
+            self.lines.append(m.end())
+        self.feed(text)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("link", "img"):
+            line, col = self.getpos()
+            at, raw = self.lines[line - 1] + col, self.get_starttag_text() or ""
+            if raw and self.text.startswith(raw, at):
+                self.found.append((at, at + len(raw), tag, dict((k, v or "") for k, v in reversed(attrs))))  # the first of a repeated attribute wins, as in a browser
+
+    handle_startendtag = handle_starttag
+
+
+def wolt_site(wolt, page=""):
+    """A lodge phone: one page of a wolt's own site, as its HTML, or None. Read from the host's own lodge each time, as
+    the board is, and drawn the same way by the phone: sealed, so what a wolt wrote there runs with no powers at all,
+    not the lodge's and not the phone's. Only a wolt of this phone's, only an .html page of its site (its front page
+    when none is named), only from the lodge itself, and never more than a page may hold.
+
+    A sealed page can load nothing from anywhere, so the page's own style sheets and pictures, when they are files of
+    the same site, are fetched here by the same rules and folded into the copy: a style sheet becomes a <style>, a
+    picture's address becomes the picture itself. Anything kept elsewhere stays out, as it would in any sealed page;
+    so does what a style sheet itself points to (its own url(...) pictures and fonts): those are left as written and
+    don't load. Pictures are png, jpeg, gif, webp or svg, and an svg stays a picture: it is only ever an <img>.
+
+    The whole copy has one budget: so many files, so many bytes written out (every use of a file counts, as it is
+    written, not once as it was fetched), and so many seconds from the first request to the last byte. What doesn't
+    fit is left as the page wrote it. The page is read once, element by element, and only real elements are touched."""
+    if not any(w["wolt"] == wolt for w in wolts()) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", wolt or ""):
+        return None
+    page = page or "index.html"
+    if not SITE_PAGE.fullmatch(page) or not page.endswith(".html"):
+        return None
+    until = time.monotonic() + SITE_TIME
+    got = site_get(wolt, page, {"text/html"}, PAGE_HTML, until)
+    if not got:
+        return None
+    text = got[0].decode("utf-8", "replace")
+    try:
+        tags = SiteTags(text).found
+    except Exception:  # a page the parser can't read is shown as it is, with nothing folded in
+        return text
+    files, room_left, had, made = SITE_FILES, SITE_COPY - len(text.encode()), {}, {}
+
+    def own(ref, kinds):  # one of the page's own files, fetched once: (its path, its bytes, its type), or None
+        nonlocal files
+        path = site_path(page, ref)
+        if not path:
+            return None
+        if path not in had:
+            if files <= 0:
+                return None
+            files -= 1
+            had[path] = site_get(wolt, path, kinds, SITE_FILE, until)
+        return (path, *had[path]) if had[path] and had[path][1] in kinds else None
+
+    out, at = [], 0
+    for start, end, tag, attrs in tags:
+        if start < at:
+            continue
+        raw = text[start:end]
+        was, new, size = len(raw.encode()), None, 0  # every size here is in bytes, as the limit is
+        if tag == "link" and "stylesheet" in attrs.get("rel", "").lower().split():
+            f = own(attrs.get("href", ""), {"text/css"})
+            if not f:
+                new = ("",)  # a sheet kept elsewhere is dropped: a sealed page couldn't load it
+            else:
+                if f[0] not in made:  # turned into what goes in the page once, however often the page uses it
+                    made[f[0]] = site_sheet(f[1])
+                css, css_size = made[f[0]]
+                media = attrs.get("media", "").strip()
+                head = "<style" + (f' media="{html.escape(media, quote=True)}"' if media else "") + ">"
+                size = len(head.encode()) + css_size + len("</style>")
+                if size - was <= room_left:
+                    new = (head, css, "</style>")  # one that doesn't fit is left as the page wrote it
+        elif tag == "img" and attrs.get("src", "") and not attrs["src"].strip().lower().startswith("data:"):
+            f, span = own(attrs["src"], set(SITE_KINDS) - {"text/css"}), attr_span(raw, "src")
+            if f and span:
+                size = was - len(raw[span[0]:span[1]].encode()) + 2 + len(f"data:{f[2]};base64,") + 4 * ((len(f[1]) + 2) // 3)
+                if size - was <= room_left:  # known to fit from the file's size, before the picture's text is made
+                    if f[0] not in made:
+                        made[f[0]] = site_uri(f[1], f[2])
+                    new = (raw[:span[0]], '"', made[f[0]], '"', raw[span[1]:])
+        if new is None:
+            continue
+        room_left -= size - was
+        out.append(text[at:start]); out.extend(new); at = end
+    out.append(text[at:])
+    return "".join(out)
+
+
 def log_status(wolt, got):
     """The board's history: what changed since the wolt's last status (a new "now", a new question, something newly live).
     The room writes it down, so a wolt keeps only its current status.json and never logs anything twice."""
@@ -1241,6 +1507,30 @@ def wolt_sessions(wolt):
                         "at": x.get("last_activity") or 0,
                         "terminal": f"{base}/tui?session={urllib.parse.quote(x['name'])}" if base.startswith("https://") else ""})
     return sorted(out, key=lambda s: -s["at"])
+
+
+def lodge_origin():
+    """The one address a lodge phone's page may frame: the lodge's own, as its owner wrote it down (SHELLPHONE_LODGE_URL,
+    in the phone's own settings), or "". Never asked of anything while running: what goes into the page's policy is
+    what the owner put there. A plain https origin with a real host name, and not this phone's own address as the
+    room knows it (the page checks again against the address it was really opened at, before it frames anything).
+
+    A real name: dotted, each part plain, the last part letters only (or an xn-- name). That is narrower than what a
+    browser takes, on purpose: it leaves out every host a browser would read as a number, however it is written."""
+    try:
+        u = urllib.parse.urlsplit(LODGE_URL)
+        port, host = u.port, u.hostname or ""
+        plain = u.scheme == "https" and not (u.path or u.query or u.fragment or u.username or u.password)
+        named = (re.fullmatch(r"([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{1,59})", host) and len(host) <= 253)
+        if not (plain and named and (port is None or 1 <= port <= 65535)) or LODGE_URL != f"https://{host}" + (f":{port}" if port else ""):
+            return ""
+        mine = urllib.parse.urlsplit(os.environ.get("SHELLPHONE_URL") or "")
+        mine_host, mine_port = (mine.hostname or "").lower(), mine.port  # read in full, whatever it is: one that can't be read stops here
+        if mine_host == host and (mine_port or 443) == (port or 443):
+            return ""
+    except ValueError:  # an address that can't be read, the lodge's or the phone's own: nothing is framed
+        return ""
+    return LODGE_URL
 
 
 def lodge_apps():
@@ -1321,7 +1611,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def send(self, code, body, kind="application/json", options=None, download=None, sandbox=False, cache=None):
+    def send(self, code, body, kind="application/json", options=None, download=None, sandbox=False, cache=None, policy=None):
         download, sandbox = (options or {}).get("download", download), (options or {}).get("sandbox", sandbox)
         cache = (options or {}).get("cache", cache) if code == 200 else None  # kept on the phone: only what never changes at that address
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
@@ -1345,6 +1635,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.send_header("Content-Type", kind)
         self.send_header("X-Content-Type-Options", "nosniff")
+        if policy:  # a document of the room's own that says exactly what it may do
+            self.send_header("Content-Security-Policy", policy)
         if sandbox:  # a shared web page runs walled off: its own blank origin, so it can't reach the room, your login or your messages
             self.send_header("Content-Security-Policy", "sandbox allow-scripts allow-popups allow-forms allow-modals allow-downloads")
         if download:  # anything that isn't a picture, a video or audio is saved, never opened in the room's page
@@ -1626,13 +1918,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(200, app_manifest(self.outside_token() if fixed else None), "application/manifest+json")
         if path in app_files and p:  # what makes the room a home-screen app
             return self.send(200, (HERE / path[1:]).read_bytes(), app_files[path], cache=None if path == "/sw.js" else DAY)
+        if path == "/sealed.html":  # the wrapper that keeps sealed pages locked, where the page outside may frame the lodge: that phone's host only
+            if not (p and lodge_phone() and email == host() and lodge_origin()):
+                return self.send(404, b"not found", "text/plain; charset=utf-8")
+            return self.send(200, SEALED_WRAPPER.encode(), "text/html; charset=utf-8", policy=SEALED_POLICY)
         if path in ("/", "/index.html"):
             if not p and self.outside_host():  # no cookie yet: the page that takes the token from the link, or asks a guest's name
                 return self.send(200, OUTSIDE.enter_page().encode(), "text/html; charset=utf-8")
             if not p:
                 who = f" You're signed in as {self.seen}." if self.seen else ""
                 return self.send(403, f"You're not on this room's list.{who}".encode(), "text/plain; charset=utf-8")
-            return self.send(200, page_html(), "text/html; charset=utf-8")
+            return self.send(200, page_html(lodge_origin() if lodge_phone() and email == host() else ""), "text/html; charset=utf-8")
         if path == "/join":  # a logged-in person gets one message to paste to their own wolt, wherever they talk to it
             if not p:
                 return self.send(403, b"You're not on this room's list.", "text/plain; charset=utf-8")
@@ -1958,7 +2254,7 @@ def for_person(req, email):
             got, rx = reactions_since(int(rx) if rx.isdigit() else 0, {m["id"] for m in sent})
             if q.get("here") == ["1"]:  # the page is on screen: it sees new messages itself
                 ACTIVE[email] = time.time()
-            return reply(200, {"version": page_version(), "title": title(), "me": email, "host": host(), "members": members(), "working": working_now(), "working_in": working_in_now(), "unreachable": unreachable_now(), "seen": receipts(), "pages": pages_now(), "who": who_now(), "who_default": WHO_DEFAULT, "main": chat_main(), "looks": looks_now(), "faces": faces_now(), "names": chat_names(), **({"lodge": True, "groups": {g["thread"]: g for g in groups_now()}} if lodge_page() else {}), "reactions": got, "rx": rx, **desk_for(email), "terminals": terminals() if email and email == host() else {}, **({"layout": layout_now(), **({"active": active_wolts(), "status": wolt_statuses()} if email == host() else {})} if lodge_page() else {}), "messages": sent})
+            return reply(200, {"version": page_version(), "title": title(), "me": email, "host": host(), "members": members(), "working": working_now(), "working_in": working_in_now(), "unreachable": unreachable_now(), "seen": receipts(), "pages": pages_now(), "who": who_now(), "who_default": WHO_DEFAULT, "main": chat_main(), "looks": looks_now(), "faces": faces_now(), "names": chat_names(), **({"lodge": True, "groups": {g["thread"]: g for g in groups_now()}} if lodge_page() else {}), "reactions": got, "rx": rx, **desk_for(email), "terminals": terminals() if email and email == host() else {}, **({"layout": layout_now(), **({"active": active_wolts(), "status": wolt_statuses(), **({"lodge_url": lodge_origin()} if lodge_phone() and lodge_origin() else {})} if email == host() else {})} if lodge_page() else {}), "messages": sent})
         if path == "/api/sessions":  # a lodge phone: one wolt's sessions, for its card (the host's own lodge: the host only)
             if not lodge_page() or email != host():
                 return reply(404, {"error": "not found"})
@@ -1978,6 +2274,11 @@ def for_person(req, email):
                 return reply(404, {"error": "not found"})
             html = wolt_board(q.get("wolt", [""])[0])
             return reply(200, {"html": html}) if html is not None else reply(404, {"error": "no board"})
+        if path == "/api/site":  # a lodge phone: a page of one wolt's own site, for the tray (the host only)
+            if not lodge_page() or email != host():
+                return reply(404, {"error": "not found"})
+            html = wolt_site(q.get("wolt", [""])[0], q.get("page", [""])[0])
+            return reply(200, {"html": html}) if html is not None else reply(404, {"error": "no such page"})
         if path == "/api/page":  # a page someone opens: its HTML and its changes (see /lodge/page)
             view = page_view(q.get("id", [""])[0], after, int(q.get("v", ["0"])[0] or 0))
             return reply(200, view) if view else reply(404, {"error": "there's no such page"})

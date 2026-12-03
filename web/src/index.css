@@ -72,3 +72,47 @@ body { position: fixed; inset: 0; -webkit-tap-highlight-color: transparent; touc
 
 @keyframes pop { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
 @keyframes whirl { 0% { transform: translateY(-60px) rotate(0) scale(.4); opacity: 0; } 18% { transform: translateY(0) rotate(240deg) scale(1.15); opacity: 1; } 100% { transform: translateY(0) rotate(1440deg) scale(1); } }
+
+/* A chat docked on a wide screen: what's said keeps a readable width in the middle, while the scrolling still spans the pane. */
+.column [data-feed] > div { padding-inline: max(0px, calc((100% - 860px) / 2)); }
+.column [data-composer] { padding-inline: max(10px, calc((100% - 860px) / 2)); }
+/* The lodge's own look, for a lodge phone's home on a wide screen. */
+.lodge-title { font-family: "Preahvihear", var(--font-sans); font-weight: 400; letter-spacing: -.01em; }
+/* The lodge's landscape behind that home (LodgeScene.tsx): its own drawing and motion, sized to the pane it is in. */
+.ls-scene { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; container-type: inline-size; }
+.ls-scene img { image-rendering: pixelated; }
+@keyframes ls-river { to { transform: translateX(60px); } }
+.ls-shimmer { position: absolute; bottom: 0; left: -60px; width: calc(100% + 120px); height: 40px; animation: ls-river 1.4s linear infinite;
+  background: repeating-linear-gradient(90deg, transparent 0, transparent 10px, rgba(144,212,232,.18) 10px, rgba(144,212,232,.18) 15px); }
+@keyframes ls-a { 0%, 49.9% { opacity: 1; } 50%, 100% { opacity: 0; } }
+@keyframes ls-b { 0%, 49.9% { opacity: 0; } 50%, 100% { opacity: 1; } }
+.ls-frm-a { animation: ls-a .38s steps(1, end) infinite; }
+.ls-frm-b { animation: ls-b .38s steps(1, end) infinite; }
+@keyframes ls-walk { 50% { transform: translateY(-10px); } }
+.ls-bob-fast { animation: ls-walk .45s ease-in-out infinite; }
+.ls-bob { animation: ls-walk .5s ease-in-out infinite; }
+@keyframes ls-swim { 0% { transform: translateX(55cqw) scaleX(-1); } 44% { transform: translateX(5cqw) scaleX(-1); } 44.1% { transform: translateX(5cqw); }
+  88% { transform: translateX(55cqw); } 88.1%, 100% { transform: translateX(55cqw) scaleX(-1); } }
+@keyframes ls-wander { 0% { transform: translateX(12cqw); } 44% { transform: translateX(62cqw); } 44.1% { transform: translateX(62cqw) scaleX(-1); }
+  88% { transform: translateX(12cqw) scaleX(-1); } 88.1%, 100% { transform: translateX(12cqw); } }
+.ls-beaver { position: absolute; bottom: 62px; left: 0; animation: ls-swim 65s linear infinite; }
+.ls-raccoon { position: absolute; bottom: 50px; left: 0; animation: ls-wander 55s linear infinite; }
+@keyframes ls-logbob { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-9px) rotate(3deg); } }
+.ls-log { position: absolute; bottom: 42px; right: 190px; animation: ls-logbob 4.2s ease-in-out infinite; }
+@keyframes ls-ripple { 0% { transform: translate(-50%, -50%) scale(.1); opacity: .5; } 100% { transform: translate(-50%, -50%) scale(1); opacity: 0; } }
+.ls-ripples { position: absolute; bottom: 28px; right: 60px; width: 90px; height: 50px; }
+.ls-ripples i { position: absolute; top: 50%; left: 50%; width: 70px; height: 36px; border: 2px solid rgba(74,139,168,.4); border-radius: 50%; animation: ls-ripple 3.2s ease-out infinite; }
+.ls-ripples i:nth-child(2) { animation-delay: 1.1s; }
+.ls-ripples i:nth-child(3) { animation-delay: 2.2s; }
+@keyframes ls-leaf { 0% { transform: translate(0, 0) rotate(0); opacity: 0; } 6%, 94% { opacity: .8; } 100% { transform: translate(80px, 60cqh) rotate(480deg); opacity: 0; } }
+.ls-leaf { position: absolute; top: 48%; right: 28%; opacity: 0; animation: ls-leaf 14s ease-in infinite; }
+@keyframes ls-peek { 0% { transform: translateY(120%); } 18%, 82% { transform: translateY(-4%); } 100% { transform: translateY(120%); } }
+.ls-peek { position: absolute; bottom: 0; animation: ls-peek 5s ease-in-out forwards; }
+@keyframes ls-fish { 0% { transform: translateY(0) rotate(0); opacity: 0; } 10% { opacity: 1; } 40% { transform: translateY(-110px) rotate(-28deg); opacity: 1; }
+  80% { transform: translateY(12px) rotate(50deg); opacity: .4; } 100% { transform: translateY(0) rotate(0); opacity: 0; } }
+.ls-fish { position: absolute; bottom: 8px; animation: ls-fish 2.5s ease-in-out forwards; }
+@keyframes ls-float { to { transform: translateY(-90px); opacity: 0; } }
+.ls-float { position: absolute; opacity: .7; animation: ls-float 3.2s ease-out forwards; }
+@keyframes ls-cloud { from { transform: translateX(calc(100cqw + 400px)); } to { transform: translateX(-400px); } }
+.ls-cloud { position: absolute; left: 0; opacity: .88; animation: ls-cloud linear infinite; }
+@media (prefers-reduced-motion: reduce) { .ls-scene *, .ls-shimmer { animation: none !important; } .ls-cloud, .ls-leaf { display: none; } }

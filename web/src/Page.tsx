@@ -2,6 +2,7 @@
 // Opened, it runs in a sealed frame: its own empty origin, no storage, no way out to the internet (pages.js puts the
 // policy first in it). It reaches the room through one door only: it hands the app changes to its board, and the app
 // hands it back the changes the room confirmed, in order, each stamped by the room with who made it.
+import { SealedFrame } from "./Sealed";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ExternalLink, FileCode2, X } from "lucide-react";
 import type { Msg, PageRef } from "./room";
@@ -41,7 +42,8 @@ export function PageTile({ m, ctx }: { m: Msg; ctx: Ctx }) {
 }
 
 // mark: where the room says this page stands ({v, n} from /api/state); when it moves, the viewer asks for what's new
-export function PageViewer({ id, mark, ctx, close, tab }: { id: string; mark?: { v: number; n: number }; ctx: Ctx; close: () => void; tab?: boolean }) {  // tab: the page alone in a browser tab of its own
+export function PageViewer({ id, mark, ctx, close, tab, docked }: { id: string; mark?: { v: number; n: number }; ctx: Ctx; close: () => void; tab?: boolean; docked?: boolean }) {  // docked: beside the chat on a wide screen, filling the pane it's put in
+   // tab: the page alone in a browser tab of its own
   const frame = useRef<HTMLIFrameElement>(null);
   const [page, setPage] = useState<{ title?: string; by?: string; v: number; html: string } | null>(null);
   const [trouble, setTrouble] = useState<"" | "missing" | "unreachable">("");
@@ -106,22 +108,22 @@ export function PageViewer({ id, mark, ctx, close, tab }: { id: string; mark?: {
     onTouchEnd: () => { from.current = null; if (dy > 90) close(); else setDy(0); },
   };
   // on a computer screen: a window over the chat, the chat faded behind it (a click outside closes it); on a phone, the whole screen
-  const wide = !tab && typeof window !== "undefined" && window.matchMedia("(min-width: 900px)").matches;
+  const wide = !tab && !docked && typeof window !== "undefined" && window.matchMedia("(min-width: 900px)").matches;
   const sheet = <div className={wide ? "relative z-[1] flex flex-col bg-paper w-[min(1100px,92vw)] h-[88vh] rounded-2xl overflow-hidden shadow-[0_24px_70px_#18100a59] animate-[pop_.2s_cubic-bezier(.2,.8,.2,1)]" : "fixed inset-0 z-[2900] flex flex-col bg-paper"} role="dialog" aria-label={page?.title || "Page"}
     style={wide ? undefined : { transform: dy ? `translateY(${dy}px)` : undefined, transition: from.current === null ? "transform .2s" : "none" }}>
-    <div {...(wide || tab ? {} : pull)} className="flex-none touch-none border-b border-line bg-panel pt-[env(safe-area-inset-top)]">
-      {wide || tab ? <div className="h-2" /> : <div className="mx-auto mt-2 h-[5px] w-10 rounded-full bg-line" />}
+    <div {...(wide || tab || docked ? {} : pull)} className="flex-none touch-none border-b border-line bg-panel pt-[env(safe-area-inset-top)]">
+      {wide || tab || docked ? <div className="h-2" /> : <div className="mx-auto mt-2 h-[5px] w-10 rounded-full bg-line" />}
       <div className="flex items-center gap-2 px-4 pb-2 pt-1">
         <div className="min-w-0 flex-1">
           <div className="truncate text-base font-semibold">{page?.title || (trouble === "missing" ? "This page is gone" : "Opening…")}</div>
-          <div className="truncate font-mono text-[11px] text-dim">{page ? `by ${page.by || "an agent"} · v${page.v}${wide || tab ? "" : " · swipe down for the chat"}` : " "}</div>
+          <div className="truncate font-mono text-[11px] text-dim">{page ? `by ${page.by || "an agent"} · v${page.v}${wide || tab || docked ? "" : " · swipe down for the chat"}` : " "}</div>
         </div>
         {!tab && <a href={`${location.pathname}#page=${encodeURIComponent(id)}`} target="_blank" rel="noopener" title="Open in a new tab" aria-label="Open in a new tab"
           className="grid h-10 w-10 flex-none place-items-center text-dim hover:text-ink"><ExternalLink size={19} /></a>}
         {!tab && <button type="button" aria-label="Close the page" onClick={close} className="grid h-10 w-10 flex-none place-items-center border-0 bg-transparent text-dim cursor-pointer"><X size={22} /></button>}
       </div>
     </div>
-    {page ? <iframe ref={frame} key={page.v} title={page.title} srcDoc={page.html} sandbox="allow-scripts" referrerPolicy="no-referrer" allow=""
+    {page ? <SealedFrame ref={frame} key={page.v} title={page.title || "Page"} html={page.html}
       className="m-2.5 min-h-0 flex-1 rounded-xl border border-line bg-white" />
       : <div className="flex-1 grid place-items-center font-mono text-sm text-dim">{trouble === "missing" ? "The room doesn't have this page anymore." : trouble ? "Can't reach the room, trying again…" : "…"}</div>}
     {page && trouble === "unreachable" && <div className="flex-none text-center font-mono text-[11px] text-acc">Can't reach the room, trying again…</div>}
@@ -187,7 +189,7 @@ export function PageInline({ m, ctx }: { m: Msg; ctx: Ctx }) {
   if (talky) return <PageTile m={m} ctx={ctx} />;
   return <div ref={box} className="mt-1.5 mb-0.5 w-full">
     <div className="relative w-full overflow-hidden rounded-xl border border-line bg-white shadow-[0_2px_10px_#18100a1f] aspect-[4/5] sm:aspect-video">
-      {html && near && !still ? <iframe ref={frame} title={p.title} srcDoc={html} sandbox="allow-scripts" referrerPolicy="no-referrer" allow=""
+      {html && near && !still ? <SealedFrame ref={frame} title={p.title} html={html}
         className="absolute inset-0 h-full w-full border-0" />
         : failed ? <div className="absolute inset-0 grid place-items-center font-mono text-xs text-dim">couldn't load this page here: ⤢ to open it</div>
         : <div className={`absolute inset-0 grid place-items-center font-mono text-xs text-dim ${near ? "animate-pulse" : ""}`}>{near ? "drawing…" : p.title}</div>}

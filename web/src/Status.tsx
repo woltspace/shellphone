@@ -2,6 +2,7 @@
 // Telegram): what it's on now, and how many things wait on you. Tap it: a board drops down with what it's waiting on
 // you for (answers you tap, sent as your message with the question quoted above it, so the wolt knows which one) and
 // what's next. The wolt keeps it itself (wolt/site/status.json); the room reads it and sends words only.
+import { SealedFrame } from "./Sealed";
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight, LayoutDashboard, X } from "lucide-react";
 import { linkOf, sayOf, sealed } from "./pages.js";
@@ -77,8 +78,9 @@ export function WoltBoard({ wolt, face, answer, close, fallback }: { wolt: strin
       <button type="button" onClick={fallback} className="flex-none h-8 px-2.5 rounded-full border border-line bg-white text-[12px] font-semibold text-dim cursor-pointer">History</button>
       <button type="button" aria-label="Close the board" onClick={close} className="grid h-10 w-10 flex-none place-items-center border-0 bg-transparent text-dim cursor-pointer"><X size={22} /></button>
     </div>
-    {html !== null ? <iframe ref={frame} title={`${wolt}'s board`} srcDoc={html} sandbox="allow-scripts" referrerPolicy="no-referrer" allow="" className="min-h-0 flex-1 border-0 bg-white" />
+    {html !== null ? <SealedFrame ref={frame} title={`${wolt}'s board`} html={html} className="min-h-0 flex-1 border-0 bg-white" />
       : <div className="flex-1 grid place-items-center font-mono text-sm text-dim">{gone ? "No board to show right now." : "…"}</div>}
+    <div className="flex-none px-4 py-1.5 border-t border-line text-center font-mono text-[10.5px] text-dim">🔒 Sealed, like any page a wolt sends: it can't read the chat, your phone or the internet.</div>
     {say && <div className="fixed inset-0 z-[3000] flex items-end justify-center" onClick={() => setSay("")}>
       <div className="absolute inset-0 bg-[#18100a40] animate-[fadein_.12s_ease-out]" />
       <div role="dialog" aria-label="Send this?" onClick={(e) => e.stopPropagation()}

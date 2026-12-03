@@ -93,3 +93,42 @@ test("a board's answer is plain words of a sane length, and nothing else is one"
   for (const bad of [null, {}, { type: "link", text: "x" }, { type: "say" }, { type: "say", text: 5 }, { type: "say", text: "   " }, { type: "say", text: "x".repeat(501) }])
     assert.equal(sayOf(bad), "");
 });
+
+import { goOf, sealedSite } from "../src/pages.js";
+
+test("a site page is sealed like any page, and says which page it is for its links", () => {
+  const doc = sealedSite("<!DOCTYPE html><p>hi <a href='plans/a.html'>a</a></p>", "notes/index.html");
+  assert.ok(doc.indexOf("Content-Security-Policy") < doc.indexOf("<p>hi"));
+  assert.ok(doc.includes(POLICY));
+  assert.ok(doc.includes('"https://x.invalid/notes/index.html"'));
+  assert.ok(!/<!doctype html>[\s\S]*<!doctype/i.test(doc));
+});
+
+test("a page name can't break out of the script it is written into", () => {
+  const doc = sealedSite("<p>x</p>", 'a"</script><script>alert(1)//.html');
+  assert.ok(!doc.includes('</script><script>alert(1)'));
+});
+
+test("only a plain page of the same site is somewhere to go", () => {
+  assert.equal(goOf({ type: "go", path: "plans/a.html" }), "plans/a.html");
+  assert.equal(goOf({ type: "go", path: "" }), "index.html");
+  assert.equal(goOf({ type: "go", path: "plans/" }), "plans/index.html");
+  for (const bad of ["../x.html", "a/../../x.html", "/etc/passwd", ".hidden.html", "a.txt", "a.html?x=1", "a b.html", "x".repeat(300) + ".html", "a//b.html", "%2e%2e/x.html"])
+    assert.equal(goOf({ type: "go", path: bad }), "", bad);
+  assert.equal(goOf({ type: "link", path: "a.html" }), "");
+  assert.equal(goOf({ type: "go", path: 7 }), "");
+  assert.equal(goOf(null), "");
+});
+
+import { otherOrigin } from "../src/pages.js";
+
+test("a trusted site is framed only from a place that is truly another than the page", () => {
+  const here = "https://phone.example.com";
+  assert.equal(otherOrigin("https://lodge.example.com", here), "https://lodge.example.com");
+  assert.equal(otherOrigin("https://lodge.example.com:8443", here), "https://lodge.example.com:8443");
+  for (const same of ["https://phone.example.com", "https://phone.example.com:443", "https://PHONE.example.com", "https://phone.example.com/"])
+    assert.equal(otherOrigin(same, here), "", same);  // the page's own place, however it is written
+  for (const bad of ["http://lodge.example.com", "https://lodge.example.com/site", "https://lodge.example.com?x", "javascript:alert(1)", "data:text/html,x", "//lodge.example.com", "lodge.example.com", "", undefined, "https://"])
+    assert.equal(otherOrigin(bad, here), "", String(bad));
+  assert.equal(otherOrigin("https://lodge.example.com", "https://lodge.example.com"), "");
+});

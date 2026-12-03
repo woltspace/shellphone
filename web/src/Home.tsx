@@ -8,13 +8,13 @@ import type { Msg, State } from "./room";
 import { rootFresh } from "./Threads";
 
 export type Block = { type: "strip" | "search" | "waiting" | "working" | "grid" | "chats"; title?: string; wolts?: string[]; limit?: number };
-type Chat = { id: string; root: Msg; last: Msg; wolt: string; fresh: boolean; group?: string[] };
+export type Chat = { id: string; root: Msg; last: Msg; wolt: string; fresh: boolean; group?: string[] };
 
 const ago = (t: number) => {
   const s = Date.now() / 1000 - t;
   return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : new Date(t * 1000).toLocaleDateString(undefined, { weekday: "short" });
 };
-const preview = (m: Msg) => (m.text || (m.audio ? "🎤 voice note" : m.files?.length ? "📎 file" : m.page ? "📄 " + m.page.title : "")).replace(/\s+/g, " ");
+export const preview = (m: Msg) => (m.text || (m.audio ? "🎤 voice note" : m.files?.length ? "📎 file" : m.page ? "📄 " + m.page.title : "")).replace(/\s+/g, " ");
 
 // Whose chat each one is: a chat hanging off a wolt's message is that wolt's; one you started is the wolt alone in it.
 export function chatsByWolt(roots: Msg[], replies: Map<string, Msg[]>, state: State, seen: Record<string, number>): Chat[] {
@@ -82,7 +82,7 @@ export function Home({ layout, state, ctx, chats, strip, onWolt, onOpen }: {
     if (b.type === "search") return <div key={i} className="px-3 pt-3 pb-1">
       <label className="flex items-center gap-2 h-11 px-3 rounded-xl bg-white border border-line">
         <Search size={17} className="text-dim flex-none" />
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={b.title || "Search your wolts"} className="flex-1 min-w-0 border-0 outline-0 bg-transparent text-[16px]" />
+        <input data-chat-search value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { setQuery(""); e.currentTarget.blur(); } }} placeholder={b.title || "Search your wolts"} className="flex-1 min-w-0 border-0 outline-0 bg-transparent text-[16px]" />
         {query && <button type="button" aria-label="Clear" onClick={() => setQuery("")} className="border-0 bg-transparent text-dim cursor-pointer"><X size={17} /></button>}
       </label></div>;
     if (query) return null;  // searching: only the search and its results
