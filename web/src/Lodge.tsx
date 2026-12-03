@@ -1,6 +1,6 @@
 // A lodge phone on a wide screen: the lodge's dark rail down the left, and a home to land on when no chat is open.
 // The same panes as on a phone (chats, a chat, a board or page), only more of them side by side.
-import { ExternalLink, RotateCw, Home as HomeIcon, Hammer, Menu as MenuIcon, List, MessageCircle, PanelLeftClose, PanelRightClose, PanelRightOpen, PawPrint, Search, SquarePen, X } from "lucide-react";
+import { ChevronLeft, ExternalLink, RotateCw, Home as HomeIcon, Hammer, Menu as MenuIcon, List, MessageCircle, PanelLeftClose, PanelRightClose, PanelRightOpen, PawPrint, Search, SquarePen, X } from "lucide-react";
 import { woltColor, woltFace, type Ctx } from "./Message";
 import { mood } from "./WoltStrip";
 import { threadTitle } from "./Threads";
@@ -127,7 +127,7 @@ export function ChatTabs({ tabs, current, state, ctx, onOpen, onClose }: { tabs:
 export type TrayItem = { key: string; label: string };
 // Its controls are its own: one button tucks the tray to the edge (and Alt+\ does too), and with more tabs than fit, a
 // menu lists them all, to pick one or to take one off the tray.
-export function TrayTabs({ items, at, wolt, site, onPick, onMin, onDrop }: { items: TrayItem[]; at: string; wolt: string; site?: boolean; onPick: (key: string) => void; onMin: () => void; onDrop: (key: string) => void }) {
+export function TrayTabs({ items, at, wolt, site, sheet, onPick, onMin, onDrop }: { items: TrayItem[]; at: string; wolt: string; site?: boolean; sheet?: boolean; onPick: (key: string) => void; onMin: () => void; onDrop: (key: string) => void }) {
   const [menu, setMenu] = useState(false), box = useRef<HTMLDivElement>(null);
   useEffect(() => {  // the menu closes on a click anywhere else, or Escape
     if (!menu) return;
@@ -136,7 +136,8 @@ export function TrayTabs({ items, at, wolt, site, onPick, onMin, onDrop }: { ite
     return () => { removeEventListener("mousedown", out); removeEventListener("keydown", key); };
   }, [menu]);
   const ctl = "flex-none w-7 h-7 grid place-items-center rounded-md border-0 bg-transparent text-dim cursor-pointer hover:bg-[#18100a14] hover:text-ink";
-  return <div role="tablist" aria-label={wolt ? `What ${wolt} shows you` : "Beside the chat"} className="relative flex-none flex items-center gap-1 h-9 pl-2 pr-1 bg-[#d9d0c0] border-b border-[#c4b89e]">
+  return <div role="tablist" aria-label={wolt ? `What ${wolt} shows you` : "Beside the chat"} className={`relative flex-none flex items-center gap-1 ${sheet ? "h-11 pl-0.5" : "h-9 pl-2"} pr-1 bg-[#d9d0c0] border-b border-[#c4b89e]`}>
+    {sheet && <button type="button" aria-label="Back to the chat" onClick={onMin} className="flex-none w-9 h-10 grid place-items-center border-0 bg-transparent text-acc cursor-pointer"><ChevronLeft size={24} /></button>}
     {wolt && (site
       ? <button type="button" role="tab" aria-selected={at === "site"} title={`${wolt}'s site`} onClick={() => onPick("site")}
           className={`flex-none inline-flex items-center gap-1.5 h-7 pl-1 pr-2 mr-0.5 rounded-md border-0 font-mono text-[12px] cursor-pointer transition-colors ${at === "site" ? "bg-paper text-ink font-semibold shadow-[0_1px_2px_#18100a1f]" : "bg-transparent text-[#5c4d3c] font-semibold hover:bg-[#f5f1e866]"}`}>
@@ -147,7 +148,7 @@ export function TrayTabs({ items, at, wolt, site, onPick, onMin, onDrop }: { ite
         className={`flex-none max-w-[170px] truncate h-7 px-2.5 rounded-md border-0 font-mono text-[12px] cursor-pointer transition-colors ${t.key === at ? "bg-paper text-ink font-semibold shadow-[0_1px_2px_#18100a1f]" : "bg-transparent text-[#5c4d3c] hover:bg-[#f5f1e866]"}`}>{t.label}</button>)}
     </div>
     {items.length > 1 && <button type="button" aria-label="All the tray's tabs" aria-expanded={menu} title="All tabs" onClick={() => setMenu(!menu)} className={`${ctl} ${menu ? "bg-[#18100a14] text-ink" : ""}`}><List size={15} /></button>}
-    <button type="button" aria-label="Tuck the tray away" title="Tuck away (Alt+\\)" onClick={onMin} className={ctl}><PanelRightClose size={16} /></button>
+    {!sheet && <button type="button" aria-label="Tuck the tray away" title="Tuck away (Alt+\\)" onClick={onMin} className={ctl}><PanelRightClose size={16} /></button>}
     {menu && <><div ref={box} role="menu" className="absolute right-1.5 top-[38px] z-[41] w-[280px] max-h-[60vh] overflow-y-auto py-1 rounded-[10px] border border-line bg-panel shadow-[0_8px_30px_#18100a33]">
         {items.map((t) => <div key={t.key} className={`flex items-center gap-1 mx-1 pl-2.5 pr-1 rounded-md ${t.key === at ? "bg-[#f0d5c8]" : "hover:bg-[#18100a0d]"}`}>
           <button type="button" role="menuitem" onClick={() => { setMenu(false); onPick(t.key); }} className={`min-w-0 flex-1 py-1.5 border-0 bg-transparent text-left truncate font-mono text-[12.5px] cursor-pointer ${t.key === at ? "font-semibold text-ink" : "text-[#5c4d3c]"}`}>{t.label}</button>
