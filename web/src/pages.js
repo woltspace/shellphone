@@ -87,6 +87,15 @@ export function goOf(d) {
   return /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}(\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}){0,5}$/.test(p) && p.endsWith(".html") ? p : "";
 }
 
+// The origin of an address the room names, when it is truly another place than the page (`here`, the page's own
+// origin), as the browser reads both; "" when it is the same place, isn't a plain https origin, or can't be read.
+export function otherOrigin(base, here) {
+  try {
+    const u = new URL(String(base || ""));
+    return u.protocol === "https:" && u.origin !== here && u.origin === base ? u.origin : "";
+  } catch { return ""; }
+}
+
 export function after(have, got) {
   const last = have.length ? have[have.length - 1].n : 0;
   return (got || []).filter((c) => c && typeof c.n === "number" && c.n > last).sort((a, b) => a.n - b.n)

@@ -76,25 +76,35 @@ class LodgeTrust(unittest.TestCase):
         for bad in ("http://lodge.example.com", "https://lodge.example.com/x", "https://u:p@lodge.example.com", "https://*.example.com",
                     "https://lodge.example.com https://evil.example", "https://lodge.example.com;script-src *", 'https://lodge.example.com"', "https://LODGE.example.com",
                     "https://lodge.example.com:0", "https://lodge.example.com:70000", "https://lodge.example.com:abc", "https://localhost", "https://-bad.example.com",
-                    "https://lodge..example.com", "https://127.0.0.1", "javascript:alert(1)", "*", "'self'", "https://"):
+                    "https://lodge..example.com", "https://127.0.0.1", "https://lodge.example.0x7f", "https://lodge.example.123", "https://0x7f.0.0.1", "https://2130706433",
+                    "https://lodge.example.c0m", "https://lodge.example.x", "https://[::1]", "https://lodge.example.com.", "javascript:alert(1)", "*", "'self'", "https://"):
             r = self.room(url=bad)
             self.assertEqual(r.lodge_origin(), "", bad)
             self.assertEqual(self.lock(self.get("/", ME)[2]), "frame-src 'none'", bad)
         self.assertEqual(self.room(url="https://lodge.example.com:8443").lodge_origin(), "https://lodge.example.com:8443")
         self.assertEqual(self.room(url="https://lodge.example.com/").lodge_origin(), "https://lodge.example.com")  # a closing slash is no path
+        self.assertEqual(self.room(url="https://my-lodge.example.xn--p1ai").lodge_origin(), "https://my-lodge.example.xn--p1ai")
 
     def test_the_phones_own_address_is_never_the_one_it_may_frame(self):
         for same in ("https://phone.example.com", "https://phone.example.com:443"):
             r = self.room(url=same, own="https://phone.example.com")
             self.assertEqual(r.lodge_origin(), "", same)
+        for odd in ("https://phone.example.com:port", "https://[bad", "http://[::1"):  # the phone's own address written so it can't be read: nothing is framed, and nothing breaks
+            r = self.room(url="https://lodge.example.com", own=odd)
+            self.assertEqual(r.lodge_origin(), "", odd)
+            self.assertEqual(self.get("/", ME)[0], 200, odd)
 
     def test_the_wrapper_is_the_hosts_and_frames_nothing(self):
         r = self.room()
         status, head, doc = self.get("/sealed.html", ME)
         self.assertEqual(status, 200)
         policy = head["Content-Security-Policy"]
-        for part in ("default-src 'none'", "frame-src 'none'", "frame-ancestors 'self'", "base-uri 'none'", "form-action 'none'"):
+        for part in ("default-src 'none'", "frame-src 'none'", "frame-ancestors 'self'", "base-uri 'none'", "form-action 'none'", "img-src data: blob:", "media-src data: blob:", "font-src data:"):
             self.assertIn(part, policy)
+        self.assertNotRegex(policy, r"https?:|\*|connect-src")  # nothing from any address, and no way to call out
+        page_policy = (r.HERE / "web" / "src" / "pages.js").read_text().split('export const POLICY = "', 1)[1].split('"', 1)[0]
+        for part in page_policy.split("; "):  # whatever a sealed page's own policy allows, the wrapper it lives in allows too: a frame can't allow more than what made it
+            self.assertIn(part, policy, part)
         self.assertNotIn("lodge.example.com", policy + doc)
         self.assertIn('setAttribute("sandbox", "allow-scripts")', doc)  # the sealed page gets scripts and nothing else: no origin of its own
         self.assertNotIn("allow-same-origin", doc)

@@ -3,6 +3,7 @@ export const POLICY: string;
 export function sealed(html: string, inline?: boolean): string;
 export function sealedSite(html: string, page: string): string;
 export function goOf(d: unknown): string;
+export function otherOrigin(base: string | undefined, here: string): string;
 export function after(have: Change[], got: Change[] | undefined): Change[];
 export type Open = { v: number; title?: string; by?: string; html?: string; changes: Change[] };
 export type Got = { v: number; title?: string; by?: string; html?: string; changes?: Change[] } | "missing" | null;

@@ -831,7 +831,11 @@ def page_html(trusts=""):
 # frame, and this one may frame nothing (frame-src 'none'), so a sealed page still can't go anywhere, whatever the
 # page outside is allowed to show. It holds nothing and reads nothing: it draws the HTML the page hands it in a
 # sandboxed frame with no origin of its own, and passes that frame's messages out and the page's in, unchanged.
-SEALED_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+# Its policy is also the sealed page's: a frame made from HTML takes on the policy of the document that made it, and
+# its own can only add to that. So this one allows exactly what a sealed page's own policy does (web/src/pages.js):
+# pictures, sound and fonts that are written into the page itself, and nothing from any address.
+SEALED_POLICY = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; "
+                 "frame-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; webrtc 'block'")
 SEALED_WRAPPER = """<!doctype html><meta charset="utf-8"><title>sealed</title>
 <style>html,body{margin:0;height:100%;background:#fff}iframe{position:absolute;inset:0;width:100%;height:100%;border:0}</style>
 <body><script>
@@ -1508,21 +1512,23 @@ def wolt_sessions(wolt):
 def lodge_origin():
     """The one address a lodge phone's page may frame: the lodge's own, as its owner wrote it down (SHELLPHONE_LODGE_URL,
     in the phone's own settings), or "". Never asked of anything while running: what goes into the page's policy is
-    what the owner put there. A plain https origin with a real host name and port, and not this phone's own address
-    (framed pages of the same origin as the page could reach into it)."""
+    what the owner put there. A plain https origin with a real host name, and not this phone's own address as the
+    room knows it (the page checks again against the address it was really opened at, before it frames anything).
+
+    A real name: dotted, each part plain, the last part letters only (or an xn-- name). That is narrower than what a
+    browser takes, on purpose: it leaves out every host a browser would read as a number, however it is written."""
     try:
         u = urllib.parse.urlsplit(LODGE_URL)
-        port = u.port
-    except ValueError:
-        return ""
-    host = u.hostname or ""
-    plain = u.scheme == "https" and not (u.path or u.query or u.fragment or u.username or u.password)
-    named = (re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+", host) and len(host) <= 253
-             and re.search(r"[a-z]", host.rsplit(".", 1)[-1]))  # a name, not a number: its last part has a letter in it
-    if not (plain and named and (port is None or 1 <= port <= 65535)) or LODGE_URL != f"https://{host}" + (f":{port}" if port else ""):
-        return ""
-    mine = urllib.parse.urlsplit(os.environ.get("SHELLPHONE_URL") or "")
-    if (mine.hostname or "").lower() == host and (mine.port or 443) == (port or 443):
+        port, host = u.port, u.hostname or ""
+        plain = u.scheme == "https" and not (u.path or u.query or u.fragment or u.username or u.password)
+        named = (re.fullmatch(r"([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{1,59})", host) and len(host) <= 253)
+        if not (plain and named and (port is None or 1 <= port <= 65535)) or LODGE_URL != f"https://{host}" + (f":{port}" if port else ""):
+            return ""
+        mine = urllib.parse.urlsplit(os.environ.get("SHELLPHONE_URL") or "")
+        mine_host, mine_port = (mine.hostname or "").lower(), mine.port  # read in full, whatever it is: one that can't be read stops here
+        if mine_host == host and (mine_port or 443) == (port or 443):
+            return ""
+    except ValueError:  # an address that can't be read, the lodge's or the phone's own: nothing is framed
         return ""
     return LODGE_URL
 

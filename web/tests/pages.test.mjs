@@ -119,3 +119,16 @@ test("only a plain page of the same site is somewhere to go", () => {
   assert.equal(goOf({ type: "go", path: 7 }), "");
   assert.equal(goOf(null), "");
 });
+
+import { otherOrigin } from "../src/pages.js";
+
+test("a trusted site is framed only from a place that is truly another than the page", () => {
+  const here = "https://phone.example.com";
+  assert.equal(otherOrigin("https://lodge.example.com", here), "https://lodge.example.com");
+  assert.equal(otherOrigin("https://lodge.example.com:8443", here), "https://lodge.example.com:8443");
+  for (const same of ["https://phone.example.com", "https://phone.example.com:443", "https://PHONE.example.com", "https://phone.example.com/"])
+    assert.equal(otherOrigin(same, here), "", same);  // the page's own place, however it is written
+  for (const bad of ["http://lodge.example.com", "https://lodge.example.com/site", "https://lodge.example.com?x", "javascript:alert(1)", "data:text/html,x", "//lodge.example.com", "lodge.example.com", "", undefined, "https://"])
+    assert.equal(otherOrigin(bad, here), "", String(bad));
+  assert.equal(otherOrigin("https://lodge.example.com", "https://lodge.example.com"), "");
+});
