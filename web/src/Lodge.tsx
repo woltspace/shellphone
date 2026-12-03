@@ -3,7 +3,7 @@
 import { Home as HomeIcon, Hammer, Menu as MenuIcon, MessageCircle, PanelLeftClose, PawPrint, Search, SquarePen, X } from "lucide-react";
 import { woltColor, woltFace, type Ctx } from "./Message";
 import { mood } from "./WoltStrip";
-import { named } from "./Threads";
+import { threadTitle } from "./Threads";
 import type { ReactNode } from "react";
 import type { State } from "./room";
 import { preview, type Chat } from "./Home";
@@ -30,8 +30,8 @@ export function Rail({ at, waiting, onHome, onMessages, onWolts, onApps, onMenu 
 const ago = (t: number) => { const d = Date.now() / 1000 - t;
   return d < 60 ? "now" : d < 3600 ? `${Math.floor(d / 60)}m` : d < 86400 ? `${Math.floor(d / 3600)}h` : new Date(t * 1000).toLocaleDateString(undefined, { weekday: "short" }); };
 const waits = (c: Chat) => c.fresh && c.last.kind === "wolt";
-// the name a chat was given (when it was started, or since), if it has one
-const titled = (c: Chat) => named[c.root.id] || c.root.title || "";
+// a chat's title, the one over its conversation: the name it was given, or else how it began
+const titled = (c: Chat) => threadTitle(c.root);
 const who = (c: Chat) => c.group ? c.group.join(", ") : c.wolt;
 
 // The order of the chats on a wide screen, and so of Alt+1…9: what waits on you first, then the rest, each newest first.
