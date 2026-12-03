@@ -120,6 +120,19 @@ export function ChatTabs({ tabs, current, state, ctx, onOpen, onClose }: { tabs:
   </div>;
 }
 
+// The tray beside a chat: what that wolt has to show you, one tab each. Its board, then the pages it sent in this chat.
+export type TrayItem = { key: string; label: string };
+export function TrayTabs({ items, at, wolt, onPick, onClose }: { items: TrayItem[]; at: string; wolt: string; onPick: (key: string) => void; onClose: () => void }) {
+  return <div role="tablist" aria-label={wolt ? `What ${wolt} shows you` : "Beside the chat"} className="flex-none flex items-center gap-1 h-9 pl-2 pr-1 bg-[#d9d0c0] border-b border-[#c4b89e]">
+    {wolt && <img src={woltFace(wolt)} alt="" className="pixel flex-none w-[18px] h-[18px] mr-1" />}
+    <div className="min-w-0 flex-1 flex items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+      {items.map((t) => <button key={t.key} type="button" role="tab" aria-selected={t.key === at} title={t.label} onClick={() => onPick(t.key)}
+        className={`flex-[0_1_auto] min-w-[52px] max-w-[180px] truncate h-7 px-2.5 rounded-md border-0 font-mono text-[12px] cursor-pointer transition-colors ${t.key === at ? "bg-paper text-ink font-semibold shadow-[0_1px_2px_#18100a1f]" : "bg-transparent text-[#5c4d3c] hover:bg-[#f5f1e866]"}`}>{t.label}</button>)}
+    </div>
+    <button type="button" aria-label="Close the tray" title="Close (Alt+\\)" onClick={onClose} className="flex-none w-7 h-7 grid place-items-center rounded-md border-0 bg-transparent text-dim cursor-pointer hover:bg-[#18100a14] hover:text-ink"><X size={15} /></button>
+  </div>;
+}
+
 // Your wolts, all of them, in their pixel scene: who is working, who is idle, who waits on you. A tap opens that wolt's chat.
 export function WoltsPage({ state, ctx, chats, strip, onWolt }: { state: State; ctx: Ctx; chats: Chat[]; strip: ReactNode; onWolt: (wolt: string) => void }) {
   const wolts = [...state.members.wolts].sort((a, b) => Number(mood(b, state).busy) - Number(mood(a, state).busy) || Number(mood(b, state).awake) - Number(mood(a, state).awake) || a.wolt.localeCompare(b.wolt));
