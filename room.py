@@ -1178,6 +1178,34 @@ def wolt_board(wolt):
     return html.decode("utf-8", "replace") if len(html) <= PAGE_HTML else None
 
 
+SITE_PAGE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}(/[A-Za-z0-9_][A-Za-z0-9_.-]{0,80}){0,5}")  # plain names, a few folders deep: no "..", no leading dot or slash, nothing a URL treats specially
+
+
+def wolt_site(wolt, page=""):
+    """A lodge phone: one page of a wolt's own site, as its HTML, or None. Read from the host's own lodge each time, as
+    the board is, and drawn the same way by the phone: sealed, so what a wolt wrote there runs with no powers at all,
+    not the lodge's and not the phone's. Only a wolt of this phone's, only an .html page of its site (its front page
+    when none is named), only from the lodge itself, and never more than a page may hold."""
+    if not any(w["wolt"] == wolt for w in wolts()) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", wolt or ""):
+        return None
+    page = page or "index.html"
+    if not SITE_PAGE.fullmatch(page) or not page.endswith(".html"):
+        return None
+    url = LODGE_API + f"/wolt/{wolt}/site/{page}"
+
+    class Stay(urllib.request.HTTPRedirectHandler):  # the lodge's own answer or none: a redirect is not followed anywhere
+        def redirect_request(self, *a, **kw):
+            return None
+    try:
+        with urllib.request.build_opener(Stay, urllib.request.ProxyHandler({})).open(url, timeout=4) as r:
+            if r.status != 200 or "html" not in (r.headers.get("Content-Type") or ""):
+                return None
+            html = r.read(PAGE_HTML + 1)
+    except Exception:
+        return None
+    return html.decode("utf-8", "replace") if len(html) <= PAGE_HTML else None
+
+
 def log_status(wolt, got):
     """The board's history: what changed since the wolt's last status (a new "now", a new question, something newly live).
     The room writes it down, so a wolt keeps only its current status.json and never logs anything twice."""
@@ -1978,6 +2006,11 @@ def for_person(req, email):
                 return reply(404, {"error": "not found"})
             html = wolt_board(q.get("wolt", [""])[0])
             return reply(200, {"html": html}) if html is not None else reply(404, {"error": "no board"})
+        if path == "/api/site":  # a lodge phone: a page of one wolt's own site, for the tray (the host only)
+            if not lodge_page() or email != host():
+                return reply(404, {"error": "not found"})
+            html = wolt_site(q.get("wolt", [""])[0], q.get("page", [""])[0])
+            return reply(200, {"html": html}) if html is not None else reply(404, {"error": "no such page"})
         if path == "/api/page":  # a page someone opens: its HTML and its changes (see /lodge/page)
             view = page_view(q.get("id", [""])[0], after, int(q.get("v", ["0"])[0] or 0))
             return reply(200, view) if view else reply(404, {"error": "there's no such page"})
