@@ -32,6 +32,17 @@ class LodgeDoor(unittest.TestCase):
                 time.sleep(0.1)
         else:
             self.fail("the room didn't start in time")
+        self.data = Path(d.name)
+        for _ in range(100):  # the door's own listener and name: written down by the room once it listens
+            try:
+                self.door = json.loads((self.data / "door.json").read_text())
+                socket.create_connection(("127.0.0.1", self.door["port"]), timeout=0.2).close()
+                break
+            except (OSError, ValueError):
+                time.sleep(0.1)
+        else:
+            self.fail("the room opened no local door")
+        self.home = f"{self.door['host']}:{self.door['port']}"
 
     def stop(self):
         self.proc.terminate()
@@ -46,9 +57,10 @@ class LodgeDoor(unittest.TestCase):
         self.assertEqual(got.returncode, 0, got.stderr)
         return got.stdout.strip()
 
-    def ask(self, path, method="GET", body=None, cookie="", host=None, **headers):
-        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
-        h = {"Host": host or f"127.0.0.1:{self.port}", **({"Cookie": cookie} if cookie else {}), **{k.replace("_", "-"): v for k, v in headers.items()}}
+    def ask(self, path, method="GET", body=None, cookie="", host=None, port=None, **headers):
+        """A call to the local door (its own listener, its own name), unless told another port or name."""
+        c = http.client.HTTPConnection("127.0.0.1", port or self.door["port"], timeout=10)
+        h = {"Host": host or (self.home if not port else f"127.0.0.1:{port}"), **({"Cookie": cookie} if cookie else {}), **{k.replace("_", "-"): v for k, v in headers.items()}}
         data = json.dumps(body).encode() if body is not None else None
         if data:
             h["Content-Type"] = "application/json"
@@ -71,7 +83,7 @@ class LodgeDoor(unittest.TestCase):
 
     def test_a_code_leaves_a_login_and_the_login_opens_the_phone(self):
         cookie = self.login()
-        self.assertRegex(cookie, rf"^lp{self.port}=")
+        self.assertRegex(cookie, r"^lp=")
         status, _, page = self.ask("/", cookie=cookie)
         self.assertEqual(status, 200)
         self.assertIn("<div id=\"root\">", page)
@@ -83,6 +95,8 @@ class LodgeDoor(unittest.TestCase):
         flags = [f.strip().lower() for f in head["Set-Cookie"].split(";")[1:]]
         self.assertIn("httponly", flags)
         self.assertIn("samesite=strict", flags)
+        self.assertFalse([f for f in flags if f.startswith("domain")])  # host-only: it goes to the door's own name and no other
+        self.assertRegex(self.door["host"], r"^lp-[0-9a-f]{20}\.localhost$")  # a name nothing can guess its way to
         self.assertEqual((status, head["Location"]), (303, "/"))  # the code leaves the address bar
 
     def test_a_code_works_once(self):
@@ -99,7 +113,7 @@ class LodgeDoor(unittest.TestCase):
 
     def test_a_made_up_code_or_login_is_nobody(self):
         self.assertEqual(self.ask("/?k=" + "x" * 32)[0], 403)
-        self.assertEqual(self.ask("/api/state", cookie=f"lp{self.port}=" + "x" * 43)[0], 403)
+        self.assertEqual(self.ask("/api/state", cookie="lp=" + "x" * 43)[0], 403)
 
     def test_a_code_for_someone_not_on_the_list_is_never_made(self):
         got = subprocess.run([sys.executable, ROOM, "door-code", "stranger@example.com"], env=self.env, capture_output=True, text=True)
@@ -116,18 +130,66 @@ class LodgeDoor(unittest.TestCase):
             self.assertEqual(self.ask("/api/state", cookie=cookie, **mark)[0], 403, mark)
             code = self.room("door-code", ME)
             self.assertEqual(self.ask("/?k=" + code, **mark)[0], 403, mark)  # nor can a code be traded in from outside
-        status, _, text = self.ask("/", Cf_Ray="abc")
+        status, _, text = self.ask("/", port=self.port, Cf_Ray="abc")  # at the app's own port, as a call from outside arrives
         self.assertEqual(status, 403)
         self.assertIn("lodgephone share", text)
 
     def test_another_name_for_this_computer_is_not_home(self):
         cookie = self.login()
-        for name in ("evil.example", f"evil.example:{self.port}", f"lodgephone.localhost:{self.port}"):
+        p = self.door["port"]
+        for name in ("evil.example", f"evil.example:{p}", f"lodgephone.localhost:{p}", f"127.0.0.1:{p}", f"localhost:{p}", f"lp-{'0' * 20}.localhost:{p}", self.door["host"], f"{self.door['host']}:{self.port}"):
             self.assertEqual(self.ask("/api/state", cookie=cookie, host=name)[0], 403, name)
+
+    def test_the_apps_own_port_is_never_home(self):
+        """The lodge passes outside calls on to the app's port from this computer, under this computer's name and with
+        whatever it likes on them: so on that port no local login counts, whatever name the call uses."""
+        cookie = self.login()
+        for name in (f"127.0.0.1:{self.port}", f"localhost:{self.port}", self.home, f"{self.door['host']}:{self.port}"):
+            self.assertEqual(self.ask("/api/state", cookie=cookie, port=self.port, host=name)[0], 403, name)
+            code = self.room("door-code", ME)
+            self.assertEqual(self.ask("/?k=" + code, port=self.port, host=name)[0], 403, name)
+        self.assertEqual(self.ask("/api/state", cookie=cookie)[0], 200)  # and the door itself still knows this browser
+
+    def test_the_door_proves_it_is_this_room(self):
+        import hashlib
+        ask = "ab" * 16
+        status, _, out = self.ask("/door/hello?ask=" + ask)
+        self.assertEqual((status, json.loads(out)["door"]), (200, hashlib.sha256(f"{self.door['id']}:{ask}".encode()).hexdigest()))
+        self.assertNotIn(self.door["id"], out)
+        self.assertNotEqual(self.ask("/door/hello?ask=" + ask, port=self.port)[0], 200)  # only at the door
+        self.assertEqual(self.ask("/door/hello?ask=zz")[0], 400)
+
+    def test_the_doors_place_is_the_owners_alone_and_survives_a_restart(self):
+        self.assertEqual((self.data / "door.json").stat().st_mode & 0o777, 0o600)
+        cookie, before = self.login(), dict(self.door)
+        self.stop()
+        self.proc = subprocess.Popen([sys.executable, ROOM, "serve", "--port", str(self.port)], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        for _ in range(200):
+            try:
+                socket.create_connection(("127.0.0.1", before["port"]), timeout=0.2).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        self.assertEqual(json.loads((self.data / "door.json").read_text()), before)
+        self.assertEqual(self.ask("/api/state", cookie=cookie)[0], 200)  # the browser's login still finds its door
+
+    def test_a_login_ends_when_its_time_is_up_whatever_the_browser_holds(self):
+        import sqlite3
+        cookie = self.login()
+        db = sqlite3.connect(next(self.data.glob("*.db")))
+        db.execute("update door_logins set at = at - ?", (31 * 86400,)); db.commit(); db.close()
+        self.assertEqual(self.ask("/api/state", cookie=cookie)[0], 403)
+
+    def test_someone_taken_off_the_list_and_put_back_starts_from_nothing(self):
+        cookie, code = self.login(), self.room("door-code", ME)
+        self.room("remove", ME)
+        self.room("add-person", ME, "Me")
+        self.assertEqual(self.ask("/api/state", cookie=cookie)[0], 403)
+        self.assertEqual(self.ask("/?k=" + code)[0], 403)
 
     def test_only_the_phones_own_page_can_post(self):
         cookie = self.login()
-        mine = f"http://127.0.0.1:{self.port}"
+        mine = "http://" + self.home
         say = {"text": "hello", "cid": "c1"}
         self.assertEqual(self.ask("/api/messages", "POST", say, cookie=cookie, Origin="https://evil.example")[0], 403)
         self.assertEqual(self.ask("/api/messages", "POST", say, cookie=cookie, Origin=mine, Sec_Fetch_Site="cross-site")[0], 403)

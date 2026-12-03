@@ -1107,7 +1107,53 @@ def members():
 # your browser. The code is made by the phone's own command (which can write this room's data, as its owner can), works
 # once and not for long; what is kept of a code or a login is only its hash. No address or header is ever identity.
 DOOR_CODE_FOR = 600  # seconds a code can be traded in
+DOOR_LOGIN_FOR = 30 * 86400  # how long a login lasts, counted here in the room, whatever the browser still holds
 DOOR_LOGINS = 20     # logins kept per person: the oldest go first
+DOOR = {}  # while a lodge phone serves: its local door's {"host", "port", "id"} (door_place)
+
+
+def door_place():
+    """Where a lodge phone's local door is: a listener of its own, on this computer only, under a name of its own.
+
+    The listener: the lodge is told of the app's port and passes calls on to it from this very computer, so on that
+    port a call from outside looks like one from here. The door gets another port, which nothing is told of but the
+    phone's own command; a call is at home only if it came in there.
+
+    The name (lp-….localhost, which browsers take to mean this computer): a browser sends a cookie to every port of
+    the name it belongs to, so a login kept under "127.0.0.1" would also go to any other program serving on this
+    computer. Under a name only this phone has, drawn at random and never shown to a page, it goes nowhere else:
+    nothing can send a browser to a name it can't guess.
+
+    Kept in the room's data folder (door.json, the owner's alone), so the door stays where a browser's login knows it."""
+    file = DATA / "door.json"
+    try:
+        d = json.loads(file.read_text())
+        ok = (re.fullmatch(r"lp-[0-9a-f]{20}\.localhost", str(d.get("host", ""))) and isinstance(d.get("port"), int) and 1024 <= d["port"] < 65536
+              and re.fullmatch(r"[0-9a-f]{64}", str(d.get("id", ""))))
+    except (OSError, ValueError, AttributeError):
+        ok = False
+    if not ok:
+        d = {"host": f"lp-{secrets.token_hex(10)}.localhost", "port": 0, "id": secrets.token_hex(32)}
+    return d, file
+
+
+def door_listen():
+    """Open the local door's listener on the port it had before, or on a free one if that is taken, and write down
+    where it is. The server it returns knows it is the door (local_door): calls say nothing about that themselves."""
+    d, file = door_place()
+    try:
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", d["port"]), Handler)
+    except OSError:
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.local_door, server.daemon_threads = True, True
+    d["port"] = server.server_address[1]
+    DATA.mkdir(parents=True, exist_ok=True)
+    fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(d, f)
+    os.chmod(file, 0o600)
+    DOOR.clear(); DOOR.update(d)
+    return server
 
 
 def door_code(email):
@@ -1133,6 +1179,7 @@ def door_enter(code):
             return None
         token = secrets.token_urlsafe(32)
         c.execute("insert into door_logins (token_hash, email, at) values (?, ?, ?)", (key_hash(token), row["email"], time.time()))
+        c.execute("delete from door_logins where at < ?", (time.time() - DOOR_LOGIN_FOR,))
         c.execute("delete from door_logins where email = ? and token_hash not in (select token_hash from door_logins where email = ? order by at desc limit ?)",
                   (row["email"], row["email"], DOOR_LOGINS))
     return token
@@ -1142,8 +1189,8 @@ def door_who(token):
     """Whose login this is, or "". Someone taken off the room's list is nobody, whatever their browser still holds."""
     if not token or len(token) > 200:
         return ""
-    row = q("select email from door_logins where token_hash = ?", key_hash(token))
-    return row[0]["email"] if row and find_person(row[0]["email"]) else ""
+    row = q("select email, at from door_logins where token_hash = ?", key_hash(token))
+    return row[0]["email"] if row and row[0]["at"] > time.time() - DOOR_LOGIN_FOR and find_person(row[0]["email"]) else ""
 
 
 def door_sign_out(email=None):
@@ -1488,17 +1535,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
     PASSED_ON = ("Cf-Connecting-Ip", "Cf-Ray", "Cf-Access-Jwt-Assertion", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip", "Forwarded", "Via")
 
     def at_home(self):
-        """A lodge phone's local door: this computer calling this computer's own name, with nothing on the call that a
-        tunnel or a proxy in front leaves there. The lodge passes outside calls on to its apps from this computer and
-        under this computer's name, so the address and the name alone don't tell home from outside; what a proxy adds
-        does. Those headers are only ever a reason to refuse this door, never a reason to open one: a call that hides
-        them still needs a login that only a code made on this computer can leave."""
-        return lodge_phone() and not LOCAL and self.local_host() and not any(self.headers.get(h) for h in self.PASSED_ON)
+        """A lodge phone's local door, and nothing else: the call came in on the door's own listener (which the room
+        knows from the socket, not from the call), from this computer, to the door's own name and port. What a proxy
+        leaves on a call is one more reason to refuse, never a reason to open: the listener is the boundary."""
+        if not (lodge_phone() and not LOCAL and getattr(self.server, "local_door", False) and DOOR):
+            return False
+        named = (self.headers.get("Host") or "").lower() == f"{DOOR['host']}:{DOOR['port']}"
+        return named and self.client_address[0] in ("127.0.0.1", "::1") and not any(self.headers.get(h) for h in self.PASSED_ON)
 
     def door_token(self):
-        """A lodge phone's local login, from its cookie. One cookie per port, as for a local room: phones don't mix."""
+        """A lodge phone's local login, from its cookie: kept under the door's own name, so no other phone or program has it."""
         cookie = dict(c.strip().split("=", 1) for c in (self.headers.get("Cookie") or "").split(";") if "=" in c)
-        return cookie.get(f"lp{self.server.server_address[1]}", "")
+        return cookie.get("lp", "")
 
     def local_host(self):
         """Only this computer's own address counts, so another site can't point a name of its own at the room. And only
@@ -1563,7 +1611,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if LOCAL:
             return here or ({f"https://{OUTSIDE.host}"} if self.outside_host() else set())
         got = urllib.parse.urlsplit(os.environ.get("SHELLPHONE_URL") or "")  # a room behind a login: the address it was set up with (docs/hosting.md)
-        return ({f"{got.scheme}://{got.netloc}"} if got.scheme in ("http", "https") and got.netloc else set()) | (here if DEV or self.at_home() else set())  # a lodge phone is also open on its own computer
+        return ({f"{got.scheme}://{got.netloc}"} if got.scheme in ("http", "https") and got.netloc else set()) | (here if DEV else set()) | ({f"http://{DOOR['host']}:{DOOR['port']}"} if self.at_home() else set())  # a lodge phone's local door has an address of its own
 
     def not_ours(self):
         """Why this POST isn't taken, or None. It is taken from the room's own page: its Origin is exactly the room's
@@ -1685,12 +1733,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path == "/lodge/connector.py":  # a guest lodge needs nothing but its invite: it fetches the connector from here
                 return self.send(200, (HERE / "connector.py").read_bytes(), "text/x-python; charset=utf-8")
             return self.send(*for_wolt(self.call("GET"), l))
+        if path == "/door/hello" and getattr(self.server, "local_door", False) and DOOR:
+            # the phone's own command asks, before it hands this listener a code: whoever answers must hold what only
+            # this room's data folder holds. Answers with a hash over the asker's own words, never with the secret.
+            ask = q.get("ask", [""])[0]
+            if not re.fullmatch(r"[0-9a-f]{32,64}", ask):
+                return self.send(400, {"error": "ask with 32 to 64 hex characters"})
+            return self.send(200, {"door": hashlib.sha256(f"{DOOR['id']}:{ask}".encode()).hexdigest()})
         if path == "/" and q.get("k") and self.at_home():
             token = door_enter(q["k"][0])
             if not token:
                 return self.send(403, b"This link was already used, or is too old. Make a new one: lodgephone open", "text/plain; charset=utf-8")
             self.send_response(303)  # the login goes in a cookie only this page's own address gets; the code leaves the address bar
-            self.send_header("Set-Cookie", f"lp{self.server.server_address[1]}={token}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict")
+            self.send_header("Set-Cookie", f"lp={token}; Path=/; Max-Age={DOOR_LOGIN_FOR}; HttpOnly; SameSite=Strict")  # no Domain: this name alone
             self.send_header("Location", "/")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Referrer-Policy", "no-referrer")
@@ -1719,7 +1774,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not p and self.outside_host():  # no cookie yet: the page that takes the token from the link, or asks a guest's name
                 return self.send(200, OUTSIDE.enter_page().encode(), "text/html; charset=utf-8")
             if not p and lodge_phone() and not LOCAL and not self.seen:
-                if self.at_home():
+                if getattr(self.server, "local_door", False) or (self.local_host() and not any(self.headers.get(h) for h in self.PASSED_ON)):
                     return self.send(403, b"This Lodge Phone doesn't know this browser yet. On this computer, run: lodgephone open", "text/plain; charset=utf-8")
                 if not (ACCESS_TEAM and ACCESS_AUD):
                     return self.send(403, b"This Lodge Phone is open on its own computer only. To open it from here, its owner runs: lodgephone share", "text/plain; charset=utf-8")
@@ -2425,7 +2480,7 @@ def main():
 
     if a.cmd == "serve":
         DEV = a.dev
-        if not DEV and not os.environ.get("SHELLPHONE_URL"):
+        if not DEV and not os.environ.get("SHELLPHONE_URL") and not lodge_phone():  # a lodge phone's local door knows its own address
             print("WARNING: SHELLPHONE_URL isn't set, so the room doesn't know its own address and takes no POST from any page. "
                   "Set it to the address people open (see docs/hosting.md).", flush=True)
         try:
@@ -2446,6 +2501,9 @@ def main():
         except Exception as exc:
             print(f"WARNING: {CODE_URL}connector.py isn't reachable ({exc}). Agents can't join until this commit is on GitHub "
                   "(push it, or set SHELLPHONE_REF to a pushed commit or tag).", flush=True)
+        if lodge_phone():  # its local door: a listener of its own, which nothing is told of but the phone's own command
+            door = door_listen()
+            threading.Thread(target=door.serve_forever, daemon=True).start()
         http.server.ThreadingHTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
     elif a.cmd == "layout":
         if a.action == "set":
@@ -2501,6 +2559,8 @@ def main():
         who = find_person(a.who) or a.who.lower()
         with tx() as c:
             c.execute("delete from people where email = ?", (who,))
+            c.execute("delete from door_logins where email = ?", (who,))
+            c.execute("delete from door_codes where email = ?", (who,))
             c.execute("delete from wolts where wolt = ? or owner = ?", (who, who))
             c.execute("delete from invites where owner = ?", (who,))
         print(f"Removed {a.who} (and any wolt that came with them).")
