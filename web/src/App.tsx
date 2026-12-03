@@ -669,6 +669,31 @@ export function App() {
   const chatList = useRef<HTMLDivElement>(null);  // on the chats, everyone is the top of the list: scroll up to see them
   const [who, setWho] = useState<Who>("");  // someone's card, opened from the strip
   const open = (id: string) => setThread(id);  // opened from the threads list, back returns to it
+  // A lodge phone with a keyboard: hop between chats without the mouse, the way you hop between panes in a terminal.
+  // Alt+↓/↑ the next and the previous chat (the list's own order), Alt+1…9 straight to one, Alt+` back to the chat you
+  // were just in, ⌘K or Ctrl+K to the search box. After a hop the cursor is in the message box.
+  const keys = useRef<{ ids: string[]; thread: string; last: string; on: boolean }>({ ids: [], thread: "", last: "", on: false });
+  useEffect(() => { const k = keys.current; if (k.thread !== thread) { if (k.thread) k.last = k.thread; k.thread = thread; } }, [thread]);
+  useEffect(() => {
+    const go = (id?: string) => { if (!id) return; setThread(id); window.setTimeout(() => document.querySelector<HTMLTextAreaElement>("[data-composer] textarea")?.focus(), 60); };
+    const down = (e: KeyboardEvent) => {
+      const k = keys.current;
+      if (!k.on || e.defaultPrevented) return;
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+        const box = document.querySelector<HTMLInputElement>("[data-chat-search]");
+        if (box) { e.preventDefault(); box.focus(); box.select(); }
+        return;
+      }
+      if (!e.altKey || e.metaKey || e.ctrlKey) return;
+      const at = k.ids.indexOf(k.thread), digit = /^Digit([1-9])$/.exec(e.code);
+      const to = e.code === "ArrowDown" ? k.ids[at < 0 ? 0 : Math.min(at + 1, k.ids.length - 1)] : e.code === "ArrowUp" ? k.ids[at < 0 ? 0 : Math.max(at - 1, 0)]
+        : e.code === "Backquote" ? (k.ids.includes(k.last) ? k.last : undefined) : digit ? k.ids[Number(digit[1]) - 1] : undefined;
+      if (e.code === "ArrowDown" || e.code === "ArrowUp" || e.code === "Backquote" || digit) e.preventDefault();  // or Alt types a symbol into the box
+      if (to && to !== k.thread) go(to);
+    };
+    window.addEventListener("keydown", down);
+    return () => window.removeEventListener("keydown", down);
+  }, []);
   const { seen, mark } = useSeen();
   // an open thread counts as read, including replies that arrive while you're in it
   useEffect(() => { const r = replies.get(thread), first = msgs.find((m) => m.id === thread); const last = r?.length ? r.at(-1) : first; if (thread && last) mark(thread, last.n); }, [thread, replies, msgs]);
@@ -1006,6 +1031,7 @@ export function App() {
     });
   };
   const solo = !!state.lodge;
+  keys.current.ids = solo ? chatsByWolt(roots, replies, state, seen).map((c) => c.id) : []; keys.current.on = solo && oneUI;
   const lodgeDesk = solo && twoPane;  // a lodge phone on a wide screen: the rail, a home, and boards and pages beside the chat
   const beside = lodgeDesk && broad && (!!paging || !!(board && state.status?.[board.wolt]));  // a lodge phone: every chat is you and one wolt, so no members, switches or side panel
   const chatSheet = (docked: boolean) => (

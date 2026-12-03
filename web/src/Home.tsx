@@ -82,7 +82,7 @@ export function Home({ layout, state, ctx, chats, strip, onWolt, onOpen }: {
     if (b.type === "search") return <div key={i} className="px-3 pt-3 pb-1">
       <label className="flex items-center gap-2 h-11 px-3 rounded-xl bg-white border border-line">
         <Search size={17} className="text-dim flex-none" />
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={b.title || "Search your wolts"} className="flex-1 min-w-0 border-0 outline-0 bg-transparent text-[16px]" />
+        <input data-chat-search value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { setQuery(""); e.currentTarget.blur(); } }} placeholder={b.title || "Search your wolts"} className="flex-1 min-w-0 border-0 outline-0 bg-transparent text-[16px]" />
         {query && <button type="button" aria-label="Clear" onClick={() => setQuery("")} className="border-0 bg-transparent text-dim cursor-pointer"><X size={17} /></button>}
       </label></div>;
     if (query) return null;  // searching: only the search and its results
