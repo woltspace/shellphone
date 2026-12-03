@@ -1113,11 +1113,8 @@ export function App() {
           <div className="flex-1 min-h-0 flex [&>aside]:w-full [&>aside]:border-l-0"><ChatSide key={thread} thread={thread} list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={ctx} room={state.who ? state.who[thread] || {} : undefined} fallback={state.who_default} host={state.host} main={state.main} /></div>
         </div>}</div></div>}</>
       : twoPane ? lodgeDesk ? (() => {
-          const over = !!thread && !listPin;  // folded: it comes back over the chat, and goes again once you pick
-          if (thread ? !(listPin || peek) : spot !== "messages") return null;
-          const list = <DeskList state={state} ctx={ctx} chats={deskChats} current={thread} pinned={listPin} onPin={pinList} onOpen={(id) => { setPeek(false); open(id); }} onNew={() => { setPeek(false); setStarting(true); }} onWolt={(w) => { setPeek(false); toWolt(w); }} />;
-          return over ? <><div className="absolute inset-0 left-[60px] z-[29]" onClick={() => setPeek(false)} />
-            <div className="absolute left-[60px] top-0 bottom-0 z-[30] flex shadow-[8px_0_30px_#18100a33] animate-[fadein_.12s_ease-out]">{list}</div></> : list;
+          if (thread ? !(listPin || peek) : spot !== "messages") return null;  // folded: it opens as a pane beside the chat, and folds again once you pick
+          return <DeskList state={state} ctx={ctx} chats={deskChats} current={thread} pinned={listPin} onPin={pinList} onOpen={(id) => { setPeek(false); open(id); }} onNew={() => { setPeek(false); setStarting(true); }} onWolt={(w) => { setPeek(false); toWolt(w); }} />;
         })()
         : <Sidebar home={homeView} onInvite={() => setInviting(true)} state={state} ctx={ctx} roots={roots} replies={replies} seen={seen} current={thread} title={state.title || "shell"} menu={menu} desk={desk}
         onMenu={() => setMenu(!menu)} onDesk={wide && DESK_BUTTON ? () => setDesk(!desk) : undefined} onOpen={open} onNew={() => setStarting(true)} onPick={setWho} onAgent={() => setAdding(true)} />
