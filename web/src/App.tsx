@@ -19,7 +19,7 @@ import { AddAgentSheet } from "./AddAgent";
 import { ThreadWho } from "./ThreadWho";
 import { NewChatSheet, ToSheet } from "./NewChat";
 import { Home, chatsByWolt } from "./Home";
-import { ChatTabs, DeskList, LodgeHome, Rail, SiteView, TrayTabs, WoltsPage, deskOrder, type Spot } from "./Lodge";
+import { ChatTabs, DeskList, LodgeHome, Rail, SiteView, TrayRail, TrayTabs, WoltsPage, deskOrder, type Spot } from "./Lodge";
 import { StatusBoard, StatusLine, WoltBoard, type Event as StatusEvent } from "./Status";
 import { InboxSheet, ThreadFooter, chatRows, threadColor, threadTitle, threadWallpaper, ThreadHat, nameChats, named, useChatsHome, unread, rootFresh, useSeen } from "./Threads";
 import { Menu } from "./Menu";
@@ -1059,7 +1059,8 @@ export function App() {
   const lodgeDesk = solo && twoPane;  // a lodge phone on a wide screen: the rail, a home, and boards and pages beside the chat
   // The tray: what the open chat's wolt has to show you. Its board, and the pages it sent in this chat, newest first.
   const trayWolt = thread ? chatNow().w : "";
-  const trayPages = (() => { const seenIds = new Set<string>(), out: { id: string; title: string }[] = [];
+  const [trayOff, setTrayOff] = useState<Record<string, string[]>>(() => { try { const v = JSON.parse(localStorage.getItem("lodge-tray-off") || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; } });  // pages taken off a chat's tray
+  const trayPages = (() => { const seenIds = new Set<string>(trayOff[thread] || []), out: { id: string; title: string }[] = [];
     for (const m of [...(root ? [root, ...(replies.get(thread) || [])] : [])].reverse()) if (m.page && !seenIds.has(m.page.id)) { seenIds.add(m.page.id); out.push({ id: m.page.id, title: m.page.title || "Page" }); }
     return out; })();
   const boardOn = !!(board && state.status?.[board.wolt]);
@@ -1070,7 +1071,14 @@ export function App() {
   const trayAt = paging ? "p:" + paging : boardOn ? "board" : siteOn && trayWolt ? "site" : "";
   const trayMemo = useRef<Record<string, string>>({});  // what each chat's tray was on, so coming back to a chat brings its tray back with it
   const pickTray = (key: string) => { trayMemo.current[thread] = key; setSiteOn(key === "site"); if (key === "site") { setPaging(""); setBoard(null); } else if (key === "board") { setPaging(""); if (trayWolt) openBoard(trayWolt); } else { setBoard(null); setPaging(key.slice(2)); } };
-  const openTray = () => { setTray2(true); if (!paging && !boardOn) { if (trayPages[0]) setPaging(trayPages[0].id); else if (trayWolt && state.status?.[trayWolt]) openBoard(trayWolt); } };
+  const dropTray = (key: string) => { const id = key.slice(2), next = { ...trayOff, [thread]: [...(trayOff[thread] || []), id].slice(-200) };
+    setTrayOff(next); try { localStorage.setItem("lodge-tray-off", JSON.stringify(next)); } catch { /* fine */ }
+    if (paging === id) { delete trayMemo.current[thread]; setPaging(""); } };
+  const openTray = () => { setTray2(true); const want = trayMemo.current[thread] || "";
+    if (want === "site" && trayWolt) { setSiteOn(true); return; }
+    if (want === "board" && trayWolt && state.status?.[trayWolt]) { openBoard(trayWolt); return; }
+    if (want.startsWith("p:") && trayPages.some((p) => "p:" + p.id === want)) { setPaging(want.slice(2)); return; }
+    if (!paging && !boardOn) { if (trayPages[0]) setPaging(trayPages[0].id); else if (trayWolt && state.status?.[trayWolt]) openBoard(trayWolt); } };
   const closeTray = () => { setTray2(false); setPaging(""); setBoard(null); setSiteOn(false); };
   const beside = lodgeDesk && broad && !!thread && (trayOpen || !!paging || boardOn || siteOn);
   keys.current.tray = () => { if (!lodgeDesk || !broad || !thread) return; if (beside) closeTray(); else openTray(); };
@@ -1107,7 +1115,7 @@ export function App() {
         sub={solo ? (() => { const list = root ? [root, ...(replies.get(thread) || [])] : [], w = chatsByWolt(root ? [root] : [], replies, state, seen)[0]?.wolt, st = w ? state.status?.[w] : undefined;
           return st && w ? <StatusLine key={w} wolt={w} status={st} lastAt={list.filter((m) => m.kind === "wolt").at(-1)?.at} answer={(text) => sayIn(thread, text)} onBoard={() => openBoard(w)} /> : undefined; })() : undefined}
         extra={solo ? undefined : humansSwitch}
-        side={docked && solo && lodgeDesk && broad ? { on: beside, flip: () => keys.current.tray() } : docked && !solo ? (roomy ? { on: sideOn, flip: () => setSide(!sideOn) } : { on: phoneSide, flip: () => setPhoneSide(!phoneSide) }) : undefined} who={solo ? undefined : <><ThreadWho thread={thread} list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={ctx}
+        side={docked && !solo ? (roomy ? { on: sideOn, flip: () => setSide(!sideOn) } : { on: phoneSide, flip: () => setPhoneSide(!phoneSide) }) : undefined} who={solo ? undefined : <><ThreadWho thread={thread} list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={ctx}
           room={state.who ? state.who[thread] || {} : undefined} fallback={state.who_default} host={state.host} main={state.main} /></>}>
         <Feed list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={docked ? { ...ctx, rows: true } : ctx} working={state.working || {}} away={state.unreachable} divider={chatsHome ? undefined : (replies.get(thread) || []).length} stick={stickThread} place={thread} humans={humansOn} flip={flipFeed} />
         {/* a chat just started: who will pick it up, and how to bring someone else in */}
@@ -1179,9 +1187,10 @@ export function App() {
             strip={<WoltStrip inline left only={state.members.wolts.map((w) => w.wolt)} state={state} person={person} open onClose={() => {}} onPick={setWho} />} /> : <div className="flex-1 h-full grid place-items-center text-center px-8">
         <div><div className="font-mono text-acc font-semibold">Pick a chat</div><div className="text-dim text-[13px] mt-1">or start a new one.</div></div></div>}</div>}
       {/* its own box for what a board or page fixes to the screen, so on a wide screen they fill this pane beside the chat */}
+      {!beside && lodgeDesk && broad && !!thread && <TrayRail wolt={trayWolt} onOpen={openTray} />}
       {beside && <div className="flex-none w-[clamp(420px,42%,720px)] h-full border-l border-[#b3a68c] flex flex-col bg-paper">
-        <TrayTabs items={trayItems} at={trayAt} wolt={trayWolt} site={!!trayWolt} onPick={pickTray} onClose={closeTray} />
-        <div className="flex-1 min-h-0 relative overflow-hidden [transform:translateZ(0)]">{trayAt === "site" ? <SiteView key={trayWolt} wolt={trayWolt} full={traySite || undefined} /> : <>{boardView}{pageView(true)}</>}
+        <TrayTabs items={[...(trayWolt ? [{ key: "site", label: "Site" }] : []), ...trayItems]} at={trayAt} wolt={trayWolt} site={!!trayWolt} onPick={pickTray} onMin={closeTray} onDrop={dropTray} />
+        <div className="flex-1 min-h-0 relative overflow-hidden [transform:translateZ(0)] [&_[aria-label='Close_the_page']]:hidden [&_[aria-label='Close_the_board']]:hidden">{trayAt === "site" ? <SiteView key={trayWolt} wolt={trayWolt} full={traySite || undefined} /> : <>{boardView}{pageView(true)}</>}
           {!paging && !boardOn && trayAt !== "site" && <div className="absolute inset-0 grid place-items-center px-8 text-center"><div><div className="font-mono font-semibold text-acc">Nothing here yet</div>
             <div className="mt-1 text-[13px] text-dim">What {trayWolt || "this wolt"} shows you lands here: its board, and any page it sends in this chat.</div></div></div>}</div></div>}
       </div> : <>
