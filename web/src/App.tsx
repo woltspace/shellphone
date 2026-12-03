@@ -1064,6 +1064,8 @@ export function App() {
   const boardOn = !!(board && state.status?.[board.wolt]);
   const trayItems = [...(trayWolt && state.status?.[trayWolt] ? [{ key: "board", label: "Board" }] : []), ...trayPages.slice(0, 8).map((p) => ({ key: "p:" + p.id, label: p.title })),
     ...(paging && !trayPages.slice(0, 8).some((p) => p.id === paging) ? [{ key: "p:" + paging, label: trayPages.find((p) => p.id === paging)?.title || "Page" }] : [])];
+  // the wolt's site, pinned at the end of the tray's tabs. It opens in a tab of its own, at the lodge's address: the phone's page frames nothing
+  const traySite = (() => { const term = thread ? chatNow().term : ""; try { const u = term ? new URL(term) : null; return u && u.protocol === "https:" && trayWolt ? `${u.origin}/wolt/${encodeURIComponent(trayWolt)}/site/` : ""; } catch { return ""; } })();
   const trayAt = paging ? "p:" + paging : boardOn ? "board" : "";
   const trayMemo = useRef<Record<string, string>>({});  // what each chat's tray was on, so coming back to a chat brings its tray back with it
   const pickTray = (key: string) => { trayMemo.current[thread] = key; if (key === "board") { setPaging(""); if (trayWolt) openBoard(trayWolt); } else { setBoard(null); setPaging(key.slice(2)); } };
@@ -1096,11 +1098,7 @@ export function App() {
 <ThreadSheet key={thread} docked={docked} back={docked && !roomy} startFull={chatsHome} chat={chatsHome} name={threadTitle(root)} onRename={guestMe ? undefined : (n) => renameChat(thread, n)} color={threadColor(thread)} wallpaper={docked ? undefined : threadWallpaper(thread)} title={<><ThreadHat id={thread} className="w-5 h-5 mr-1.5" />{threadTitle(root)}</>} count={(replies.get(thread) || []).length} close={() => { const was = thread; setThread((t) => (t === was ? "" : t)); }}
         sub={solo ? (() => { const list = root ? [root, ...(replies.get(thread) || [])] : [], w = chatsByWolt(root ? [root] : [], replies, state, seen)[0]?.wolt, st = w ? state.status?.[w] : undefined;
           return st && w ? <StatusLine key={w} wolt={w} status={st} lastAt={list.filter((m) => m.kind === "wolt").at(-1)?.at} answer={(text) => sayIn(thread, text)} onBoard={() => openBoard(w)} /> : undefined; })() : undefined}
-        extra={solo ? (() => {  // a wolt's site, in a tab of its own, at the lodge's address (the page itself frames nothing: see index.html)
-          const { w, term } = chatNow(); let at = "";
-          try { const u = term ? new URL(term) : null; if (u && u.protocol === "https:") at = u.origin; } catch { /* no address to go by */ }
-          return lodgeDesk && w && at ? <a href={`${at}/wolt/${encodeURIComponent(w)}/site/`} target="_blank" rel="noopener noreferrer" title={`${w}'s site, in a new tab`}
-            className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full border border-line bg-panel font-mono text-[12px] font-semibold text-acc no-underline hover:border-acc transition-colors">Site ↗</a> : undefined; })() : humansSwitch}
+        extra={solo ? undefined : humansSwitch}
         side={docked && solo && lodgeDesk && broad ? { on: beside, flip: () => keys.current.tray() } : docked && !solo ? (roomy ? { on: sideOn, flip: () => setSide(!sideOn) } : { on: phoneSide, flip: () => setPhoneSide(!phoneSide) }) : undefined} who={solo ? undefined : <><ThreadWho thread={thread} list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={ctx}
           room={state.who ? state.who[thread] || {} : undefined} fallback={state.who_default} host={state.host} main={state.main} /></>}>
         <Feed list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={docked ? { ...ctx, rows: true } : ctx} working={state.working || {}} away={state.unreachable} divider={chatsHome ? undefined : (replies.get(thread) || []).length} stick={stickThread} place={thread} humans={humansOn} flip={flipFeed} />
@@ -1174,7 +1172,7 @@ export function App() {
         <div><div className="font-mono text-acc font-semibold">Pick a chat</div><div className="text-dim text-[13px] mt-1">or start a new one.</div></div></div>}</div>}
       {/* its own box for what a board or page fixes to the screen, so on a wide screen they fill this pane beside the chat */}
       {beside && <div className="flex-none w-[clamp(420px,42%,720px)] h-full border-l border-line flex flex-col bg-paper">
-        <TrayTabs items={trayItems} at={trayAt} wolt={trayWolt} onPick={pickTray} onClose={closeTray} />
+        <TrayTabs items={trayItems} at={trayAt} wolt={trayWolt} site={traySite} onPick={pickTray} onClose={closeTray} />
         <div className="flex-1 min-h-0 relative overflow-hidden [transform:translateZ(0)]">{boardView}{pageView(true)}
           {!paging && !boardOn && <div className="absolute inset-0 grid place-items-center px-8 text-center"><div><div className="font-mono font-semibold text-acc">Nothing here yet</div>
             <div className="mt-1 text-[13px] text-dim">What {trayWolt || "this wolt"} shows you lands here: its board, and any page it sends in this chat.</div></div></div>}</div></div>}
