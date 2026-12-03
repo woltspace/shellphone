@@ -62,11 +62,15 @@ function Gnaw({ ctx, working, away = {}, place }: { ctx: Ctx; working: Record<st
   const on = ctx.wolts.filter((w) => here.includes(w) || away[w.wolt]);
   return <div className="flex items-center gap-1.5 h-[38px] px-3 pb-2 overflow-hidden">
     {on.map((w) => { const lines = LORE[w.creature] || LORE.beaver;
-      return <div key={w.wolt} className="gnaw-row flex-[0_1_auto] min-w-0 flex items-center gap-1.5 pl-[3px] pr-[9px] py-[3px] bg-[#fffdf6ee] border border-line rounded-lg font-mono font-semibold text-xs whitespace-nowrap">
+      // one width whatever the line says, so it stays put under a finger; a tap opens the wolt's terminal where there is one
+      const href = ctx.showTerminal ? undefined : ctx.terminals?.[w.wolt], Tag = ctx.showTerminal ? "button" : href ? "a" : "div";
+      return <Tag key={w.wolt} {...(Tag === "button" ? { type: "button" as const, onClick: () => ctx.showTerminal!(w.wolt) } : Tag === "a" ? { href, target: "_blank", rel: "noopener noreferrer" } : {})}
+        {...(Tag === "div" ? {} : { "data-tap": true, title: `${w.wolt}'s terminal`, "aria-label": `${w.wolt} is working: open its terminal` })}
+        className={`gnaw-row flex-[0_1_300px] min-w-0 flex items-center gap-1.5 pl-[3px] pr-[9px] py-[3px] bg-[#fffdf6ee] border border-line rounded-lg font-mono font-semibold text-xs text-left whitespace-nowrap no-underline ${Tag === "div" ? "" : "cursor-pointer hover:border-acc"}`}>
         <img src={woltFace(w.wolt, w.creature)} alt="" className="gnaw-img pixel flex-none w-6 h-6" />
         {away[w.wolt] ? <span className="overflow-hidden text-ellipsis text-dim">can't reach {w.wolt} · messages wait</span>
-          : <span key={tick} className="lore new overflow-hidden text-ellipsis">{w.wolt}: {lines[(tick + w.wolt.length) % lines.length]}</span>}
-      </div>; })}
+          : <span key={tick} className="lore new min-w-0 flex-1 overflow-hidden text-ellipsis">{w.wolt}: {lines[(tick + w.wolt.length) % lines.length]}</span>}
+      </Tag>; })}
   </div>;
 }
 
