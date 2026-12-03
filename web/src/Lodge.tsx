@@ -83,6 +83,23 @@ export function DeskList({ state, ctx, chats, current, onOpen, onNew, onWolt }: 
   </aside>;
 }
 
+// The chats on your desk right now, as tabs over the open one: a face, a name, a dot for working or waiting on you.
+// The list beside it stays the whole inbox; a chat you open joins the tabs, × (or a middle click) takes it off.
+export function ChatTabs({ tabs, current, state, ctx, onOpen, onClose }: { tabs: Chat[]; current: string; state: State; ctx: Ctx; onOpen: (id: string) => void; onClose: (id: string) => void }) {
+  return <div role="tablist" aria-label="Open chats" className="flex-none flex items-end gap-1 h-10 pl-2 pr-2 pt-1.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none] bg-[#e6dfd2] border-b border-line">
+    {tabs.map((c) => { const on = c.id === current, busy = !c.group && !!state.working?.[c.wolt], wait = waits(c);
+      return <div key={c.id} role="tab" aria-selected={on} tabIndex={0} title={c.group ? c.group.join(", ") : c.wolt}
+        onClick={() => onOpen(c.id)} onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); onClose(c.id); } }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpen(c.id); } }}
+        className={`group relative flex-[0_1_190px] min-w-[96px] h-[34px] flex items-center gap-2 pl-2.5 pr-1.5 rounded-t-[10px] border border-b-0 cursor-pointer select-none transition-colors ${on ? "bg-paper border-line -mb-px shadow-[inset_0_2px_0_var(--color-acc)]" : "bg-transparent border-transparent hover:bg-[#f5f1e899]"}`}>
+        <span className="relative flex-none w-5 h-5"><img src={woltFace(c.group ? c.group[0] : c.wolt)} alt="" className="pixel w-5 h-5" />
+          {(busy || wait) && <i className={`absolute -right-1 -bottom-1 w-2 h-2 rounded-full ring-2 ${on ? "ring-paper" : "ring-[#e6dfd2]"} ${wait ? "bg-[#d99a1e]" : "bg-[#2f9e5b]"}`} />}</span>
+        <b className={`min-w-0 flex-1 truncate font-mono text-[12.5px] ${on ? "" : "font-semibold opacity-80"} ${c.fresh && !on ? "!opacity-100" : ""}`} style={c.group ? undefined : { color: woltColor(c.wolt, ctx.wolts) }}>{c.group ? c.group.join(", ") : c.wolt}</b>
+        <button type="button" aria-label="Close this tab" title="Close tab" onClick={(e) => { e.stopPropagation(); onClose(c.id); }}
+          className={`flex-none w-5 h-5 grid place-items-center rounded-md border-0 bg-transparent text-dim cursor-pointer hover:bg-[#18100a14] hover:text-ink ${on ? "" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}><X size={13} /></button>
+      </div>; })}
+  </div>;
+}
+
 // Your wolts, all of them, in their pixel scene: who is working, who is idle, who waits on you. A tap opens that wolt's chat.
 export function WoltsPage({ state, ctx, chats, strip, onWolt }: { state: State; ctx: Ctx; chats: Chat[]; strip: ReactNode; onWolt: (wolt: string) => void }) {
   const wolts = [...state.members.wolts].sort((a, b) => Number(mood(b, state).busy) - Number(mood(a, state).busy) || Number(mood(b, state).awake) - Number(mood(a, state).awake) || a.wolt.localeCompare(b.wolt));

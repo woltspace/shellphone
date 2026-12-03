@@ -19,7 +19,7 @@ import { AddAgentSheet } from "./AddAgent";
 import { ThreadWho } from "./ThreadWho";
 import { NewChatSheet, ToSheet } from "./NewChat";
 import { Home, chatsByWolt } from "./Home";
-import { DeskList, LodgeHome, Rail, WoltsPage, deskOrder, type Spot } from "./Lodge";
+import { ChatTabs, DeskList, LodgeHome, Rail, WoltsPage, deskOrder, type Spot } from "./Lodge";
 import { StatusBoard, StatusLine, WoltBoard, type Event as StatusEvent } from "./Status";
 import { InboxSheet, ThreadFooter, chatRows, threadColor, threadTitle, threadWallpaper, ThreadHat, nameChats, named, useChatsHome, unread, rootFresh, useSeen } from "./Threads";
 import { Menu } from "./Menu";
@@ -676,7 +676,12 @@ export function App() {
   const [spot, setSpot] = useState<Spot>(() => { try { const v = localStorage.getItem("lodge-place"); return v === "messages" || v === "wolts" ? v : "home"; } catch { return "home"; } });
   const place = (to: Spot) => { setSpot(to); try { localStorage.setItem("lodge-place", to); } catch { /* fine */ } };
   useEffect(() => { if (thread) place("messages"); }, [thread]);  // a chat opened from anywhere is in Messages
-  const keys = useRef<{ ids: string[]; thread: string; last: string; on: boolean }>({ ids: [], thread: "", last: "", on: false });
+  // the chats on your desk, as tabs: a chat you open joins them and stays until you close its tab (remembered on this computer)
+  const [tabs, setTabs] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem("lodge-tabs") || "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, 12) : []; } catch { return []; } });
+  useEffect(() => { if (thread) setTabs((t) => t.includes(thread) ? t : [...t, thread].slice(-12)); }, [thread]);
+  useEffect(() => { try { localStorage.setItem("lodge-tabs", JSON.stringify(tabs)); } catch { /* fine */ } }, [tabs]);
+  const closeTab = (id: string) => { const at = tabs.indexOf(id), rest = tabs.filter((x) => x !== id); setTabs(rest); if (id === thread) setThread(rest[Math.min(at, rest.length - 1)] || ""); };
+  const keys = useRef<{ ids: string[]; tabs: string[]; thread: string; last: string; on: boolean }>({ ids: [], tabs: [], thread: "", last: "", on: false });
   useEffect(() => { const k = keys.current; if (k.thread !== thread) { if (k.thread) k.last = k.thread; k.thread = thread; } }, [thread]);
   useEffect(() => {
     const go = (id?: string) => { if (!id) return; setThread(id); window.setTimeout(() => document.querySelector<HTMLTextAreaElement>("[data-composer] textarea")?.focus(), 60); };
@@ -690,6 +695,12 @@ export function App() {
       }
       if (!e.altKey || e.metaKey || e.ctrlKey) return;
       const at = k.ids.indexOf(k.thread), digit = /^Digit([1-9])$/.exec(e.code);
+      const tab = k.tabs.indexOf(k.thread), side = e.code === "ArrowRight" ? 1 : e.code === "ArrowLeft" ? -1 : 0;
+      if (side && k.tabs.length && !(e.target instanceof HTMLElement && e.target.closest("input,textarea,[contenteditable]") && (e.target as HTMLInputElement).value)) {  // with words in the box, Alt+←/→ still moves by word
+        e.preventDefault(); const next = k.tabs[tab < 0 ? 0 : (tab + side + k.tabs.length) % k.tabs.length];
+        if (next && next !== k.thread) go(next);
+        return;
+      }
       const to = e.code === "ArrowDown" ? k.ids[at < 0 ? 0 : Math.min(at + 1, k.ids.length - 1)] : e.code === "ArrowUp" ? k.ids[at < 0 ? 0 : Math.max(at - 1, 0)]
         : e.code === "Backquote" ? (k.ids.includes(k.last) ? k.last : undefined) : digit ? k.ids[Number(digit[1]) - 1] : undefined;
       if (e.code === "ArrowDown" || e.code === "ArrowUp" || e.code === "Backquote" || digit) e.preventDefault();  // or Alt types a symbol into the box
@@ -1036,7 +1047,8 @@ export function App() {
     });
   };
   const solo = !!state.lodge;
-  keys.current.ids = solo ? deskOrder(chatsByWolt(roots, replies, state, seen)).map((c) => c.id) : []; keys.current.on = solo && oneUI;
+  const deskChats = solo ? chatsByWolt(roots, replies, state, seen) : [], deskTabs = tabs.map((id) => deskChats.find((c) => c.id === id)).filter((c) => !!c);
+  keys.current.ids = deskOrder(deskChats).map((c) => c.id); keys.current.tabs = deskTabs.map((c) => c.id); keys.current.on = solo && oneUI;
   const lodgeDesk = solo && twoPane;  // a lodge phone on a wide screen: the rail, a home, and boards and pages beside the chat
   const beside = lodgeDesk && broad && (!!paging || !!(board && state.status?.[board.wolt]));  // a lodge phone: every chat is you and one wolt, so no members, switches or side panel
   const chatSheet = (docked: boolean) => (
@@ -1106,7 +1118,8 @@ export function App() {
           onMain: () => {}, onOpen: open }).rows}
         {!roots.length && <p className="text-center text-dim font-mono text-xs mt-6 px-6">No chats yet. Start one below.</p>}</>}
       </div>}
-      {twoPane && <div className="flex-1 min-w-0 relative flex">{thread ? <><div className="flex-1 min-w-0 relative">{chatSheet(true)}</div>
+      {twoPane && <div className="flex-1 min-w-0 relative flex">{thread ? <>{lodgeDesk ? <div className="flex-1 min-w-0 flex flex-col"><ChatTabs tabs={deskTabs} current={thread} state={state} ctx={ctx} onOpen={open} onClose={closeTab} /><div className="flex-1 min-h-0 relative">{chatSheet(true)}</div></div>
+        : <div className="flex-1 min-w-0 relative">{chatSheet(true)}</div>}
         {sideOn && !solo && <ChatSide key={thread} thread={thread} list={root ? [root, ...(replies.get(thread) || [])] : []} ctx={ctx} room={state.who ? state.who[thread] || {} : undefined} fallback={state.who_default} host={state.host} main={state.main} />}</> : lodgeDesk && spot === "home" ? <LodgeHome state={state} chats={chatsByWolt(roots, replies, state, seen)} onOpen={open} />
         : lodgeDesk && spot === "wolts" ? <WoltsPage state={state} ctx={ctx} chats={chatsByWolt(roots, replies, state, seen)} onWolt={toWolt}
             strip={<WoltStrip inline left only={state.members.wolts.map((w) => w.wolt)} state={state} person={person} open onClose={() => {}} onPick={setWho} />} /> : <div className="flex-1 h-full grid place-items-center text-center px-8">
