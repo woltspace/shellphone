@@ -1171,11 +1171,12 @@ export function App() {
             strip={<WoltStrip inline left only={state.members.wolts.map((w) => w.wolt)} state={state} person={person} open onClose={() => {}} onPick={setWho} />} /> : <div className="flex-1 h-full grid place-items-center text-center px-8">
         <div><div className="font-mono text-acc font-semibold">Pick a chat</div><div className="text-dim text-[13px] mt-1">or start a new one.</div></div></div>}</div>}
       {/* its own box for what a board or page fixes to the screen, so on a wide screen they fill this pane beside the chat */}
-      {beside && <div className="flex-none w-[clamp(420px,42%,720px)] h-full border-l border-line flex flex-col bg-paper">
+      {/* the tray is its own surface: set into a darker well, raised and rounded, so the chat and what the wolt shows read as two things */}
+      {beside && <div className="flex-none w-[clamp(430px,43%,740px)] h-full p-2 pl-2 bg-[#cdc3b1] border-l border-[#b3a68c] shadow-[inset_6px_0_10px_-6px_#18100a33]"><div className="h-full flex flex-col bg-paper rounded-[12px] overflow-hidden border border-[#b3a68c] shadow-[0_2px_10px_#18100a26]">
         <TrayTabs items={trayItems} at={trayAt} wolt={trayWolt} site={traySite} onPick={pickTray} onClose={closeTray} />
         <div className="flex-1 min-h-0 relative overflow-hidden [transform:translateZ(0)]">{boardView}{pageView(true)}
           {!paging && !boardOn && <div className="absolute inset-0 grid place-items-center px-8 text-center"><div><div className="font-mono font-semibold text-acc">Nothing here yet</div>
-            <div className="mt-1 text-[13px] text-dim">What {trayWolt || "this wolt"} shows you lands here: its board, and any page it sends in this chat.</div></div></div>}</div></div>}
+            <div className="mt-1 text-[13px] text-dim">What {trayWolt || "this wolt"} shows you lands here: its board, and any page it sends in this chat.</div></div></div>}</div></div></div>}
       </div> : <>
         {chatsHome && <button type="button" onClick={() => setLobby(false)} className="flex-none flex items-center gap-1 px-3 py-2 border-0 border-b border-line bg-panel font-mono text-[12px] text-acc text-left cursor-pointer">
           <ChevronLeft size={16} /> chats <span className="text-dim">· lobby: the old main chat. Anything you say here starts a chat.</span></button>}
