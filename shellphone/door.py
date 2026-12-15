@@ -279,6 +279,9 @@ class Door:
             return _refuse(conn, "400 Bad Request", "bad request")
         path, port = target.split(b"?", 1)[0].split(b"#", 1)[0], room["port"]
         conn.settimeout(self.idle)
+        # Native Lodge access is only for the private host gateway, even for a known guest or agent.
+        if path in (b"/lodge/pair", b"/lodge/native", b"/lodge/native-check", b"/lodge/activity"):
+            return self.turn_away(conn, host, size, _refuse, "403 Forbidden", "private route")
         way = _getting_in(method, path, head_only)
         key = _door_key(head_only, path)
         takes, trouble = False, None

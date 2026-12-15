@@ -15,7 +15,7 @@ A wolt's message becomes a voice note from this computer's speech server when th
         # Their wolts sign themselves up with the code (POST /lodge/join), picking their own name, creature and, if wanted, a voice.
         # (SHELLPHONE_CF_ID/SECRET add a Cloudflare service token; SHELLPHONE_PASS picks the password)
 """
-import html, html.parser, http.client
+import html, html.parser, http.client, hmac
 import argparse, base64, contextlib, getpass, hashlib, http.server, json, mimetypes, os, re, secrets, shutil, socket, sqlite3, subprocess, sys, threading, time, urllib.parse, urllib.request, uuid
 from pathlib import Path
 
@@ -1607,6 +1607,223 @@ class NotTaken(Exception):
         self.status, self.error = status, error
 
 
+def valid_call(d):
+    if not isinstance(d,dict):
+        return False
+    def field(k,pat):
+        return isinstance(d.get(k),str) and re.fullmatch(pat,d[k])
+    ident = "[a-f0-9]{32}"
+    if d == {"op":"revoke"}:
+        return True
+    if d.get("op")=="read":
+        return set(d)=={"op","after"} and type(d["after"]) is int and 0<=d["after"]<2**63
+    if d.get("op")=="get":
+        return set(d)=={"op","id","index"} and field("id",ident) and type(d["index"]) is int and 0<=d["index"]<10
+    return (d.get("op")=="send" and set(d)=={"op","cid","thread","text","name","file"}
+            and field("cid",ident) and field("thread",f"(?:{ident})?")
+            and isinstance(d["text"],str) and len(d["text"])<=8000
+            and isinstance(d["name"],str) and len(d["name"])<=120
+            and isinstance(d["file"],str) and len(d["file"])<=11184812
+            and bool(d["file"])==bool(d["name"]) and bool(d["text"].strip() or d["file"]))
+
+NATIVE_LOCK = threading.Lock()
+NONCES = {}
+
+def native_call(d):
+    email = host()
+    if not email or not valid_call(d):
+        raise ValueError()
+    if d["op"]=="revoke":
+        (DATA/"alerts.key").unlink(missing_ok=True)
+        (DATA/"native.key").unlink()
+        (DATA/"native.host").unlink(missing_ok=True)
+        return {}
+    if d["op"]=="read":
+        names = people()
+        rows = q("select * from messages where n>? and kind in ('human','wolt') order by n limit 40", d["after"])
+        items = []
+        for row in rows:
+            m = as_message(row)
+            items.append(dict(n=m["n"],id=m["id"],thread=m.get("thread",""),at=m["at"],
+                mine=m.get("email")==email and m["kind"]=="human",
+                author=m.get("wolt") or names.get(m.get("email"),{}).get("name","Guest"),
+                text=m.get("text","")[:8000],files=[dict(name=f["name"],size=f["size"]) for f in m.get("files",[])[:10]]))
+        return {"items":items}
+    if d["op"]=="get":
+        m = message(d["id"])
+        if not m or m["kind"] not in ("human","wolt") or len(m.get("files",[]))<=d["index"]:
+            raise ValueError()
+        url = m["files"][d["index"]]["url"]
+        if not re.fullmatch(r"files/[a-f0-9]{32}\.[a-z0-9]{1,8}",url):
+            raise ValueError()
+        path = FILES / url.split("/")[1]
+        if path.is_symlink() or path.stat().st_size>8388608:
+            raise ValueError()
+        return {"file":base64.b64encode(path.read_bytes()).decode()}
+    where = thread_of(d["thread"])
+    if where.get("thread","")!=d["thread"]:
+        raise ValueError()
+    with one_send(email,d["cid"]):
+        m = sent_before(email,d["cid"])
+        if not m:
+            blob = base64.b64decode(d["file"],validate=True)
+            if len(blob)>8388608:
+                raise ValueError()
+            if blob:
+                where["files"]=[save_upload(d["name"],blob)]
+            m = append(kind="human",email=email,cid=d["cid"],text=d["text"].strip(),**where)
+        return {"id":m["id"]}
+
+def pairing_material(private, peer, hostname):
+    """Bind the displayed code and two independent keys to this exchange and room."""
+    import base64
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    ours = private.public_key().public_bytes_raw()
+    shared = private.exchange(X25519PublicKey.from_public_bytes(peer))
+    context = b"Shellphone pair 1:" + hostname.encode("ascii") + b":" + b"".join(sorted([ours, peer]))
+    material = HKDF(algorithm=hashes.SHA256(), length=71, salt=None, info=context).derive(shared)
+    code = base64.b32encode(material[64:]).decode()[:10]
+    return code, material[:32].hex().encode(), material[32:64].hex().encode()
+
+
+def save_grants(entries):
+    made = []
+    try:
+        for path, value in entries:
+            with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as out:
+                made.append(path)
+                out.write(value)
+    except OSError:
+        for path in made:
+            path.unlink(missing_ok=True)
+        raise
+
+PAIR_REQUESTS = {}
+PAIR_STARTS = []
+PAIR_FAILURES = []
+
+
+def pair_start(handler):
+    """Only the private container gate forwards this small exchange. No host cookie here."""
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+    hostname = OUTSIDE.host if OUTSIDE and OUTSIDE.open else ""
+    if (not LOCAL or lodge_phone() or not hostname or handler.headers.get_all("Host", []) != ["pair.localhost"]
+            or handler.headers.get("Origin") or not re.fullmatch("[a-z0-9.-]{1,253}", hostname)):
+        return 403, {}
+    data = json.loads(handler.body(512))
+    if not isinstance(data, dict) or data.get("room")!=hostname or not isinstance(data.get("public"),str) or not re.fullmatch("[0-9a-f]{64}",data["public"]):
+        return 400, {}
+    with NATIVE_LOCK:
+        now = time.monotonic()
+        PAIR_STARTS[:] = [t for t in PAIR_STARTS if t > now - 60]
+        for code in list(PAIR_REQUESTS):
+            if PAIR_REQUESTS[code][0] <= now:
+                del PAIR_REQUESTS[code]
+        if len(PAIR_STARTS) >= 5 or len(PAIR_REQUESTS) >= 10:
+            return 429, {}
+        if (DATA/"native.key").exists():
+            return 409, {}
+        PAIR_STARTS.append(now)
+        private = X25519PrivateKey.generate()
+        code, chat, alerts = pairing_material(private, bytes.fromhex(data["public"]), hostname)
+        if code in PAIR_REQUESTS:
+            return 409, {}
+        PAIR_REQUESTS[code] = (now+180, hostname, chat, alerts)
+        return 200, {"public":private.public_key().public_bytes_raw().hex()}
+
+
+def manage_lodges(email, data):
+    if not email or email != host() or lodge_phone() or not LOCAL:
+        return 403, {}
+    with NATIVE_LOCK:
+        key = DATA/"native.key"
+        now = time.monotonic()
+        if data == {"op":"status"}:
+            if not key.exists():
+                return 200, {"connected":False}
+            return 200, {"connected":True, "room":(DATA/"native.host").read_text(), "since":int(key.stat().st_mtime)}
+        if data == {"op":"disconnect"}:
+            PAIR_REQUESTS.clear()
+            if key.exists():
+                # Keep only proof of revocation. It cannot sign a request or expose the old grant.
+                hostname = (DATA/"native.host").read_text()
+                receipt = hmac.digest(key.read_bytes(), b"revoked:"+hostname.encode(), "sha256").hex()
+                (DATA/"native.revoked").write_text(receipt)
+            for name in ("native.key", "alerts.key", "native.host"):
+                (DATA/name).unlink(missing_ok=True)
+            return 200, {"connected":False}
+        if not isinstance(data,dict) or data.get("op")!="approve" or not isinstance(data.get("code"),str):
+            return 400, {}
+        PAIR_FAILURES[:] = [t for t in PAIR_FAILURES if t > now - 180]
+        if len(PAIR_FAILURES) >= 5:
+            return 429, {}
+        code = data["code"].strip().upper().replace("-", "")
+        pending = PAIR_REQUESTS.pop(code, None)
+        if not pending or pending[0] <= now or not OUTSIDE or not OUTSIDE.open or pending[1] != OUTSIDE.host:
+            PAIR_FAILURES.append(now)
+            return 400, {}
+        if key.exists():
+            return 409, {}
+        _, hostname, chat, alerts = pending
+        save_grants([(DATA/"native.host",hostname.encode()), (DATA/"alerts.key",alerts), (key,chat)])
+        PAIR_REQUESTS.clear()
+        return 200, {"connected":True, "room":hostname, "since":int(key.stat().st_mtime)}
+
+def native_host(handler):
+    hosts = handler.headers.get_all("Host",[])
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    if len(hosts)!=1 or len(hosts[0])>253 or not re.fullmatch(rf"{label}(?:\.{label})*\.[a-z]{{2,63}}",hosts[0]):
+        return False
+    try:
+        return not lodge_phone() and (DATA/"native.host").read_text()==hosts[0]
+    except OSError:
+        return False
+
+
+def native_request(handler):
+    if not native_host(handler):
+        return handler.send(401,{})
+    try:
+        raw = handler.body(11400000)
+        stamp,nonce,proof = handler.headers.get("X-Native","").split(":")
+        tag = f'{handler.headers["Host"]}:{stamp}:{nonce}:'.encode()
+        with NATIVE_LOCK:
+            path = DATA/"native.key"
+            if not path.exists():
+                return handler.send(401,{})
+            key = path.read_bytes()
+            now = time.time()
+            if (path.is_symlink() or path.stat().st_mode & 0o777 != 0o600 or not re.fullmatch(b"[a-f0-9]{64}",key)
+                    or not re.fullmatch("[0-9]{10}",stamp) or not re.fullmatch("[a-f0-9]{32}",nonce) or abs(now-int(stamp))>60
+                    or not hmac.compare_digest(hmac.digest(key,b"request:"+tag+raw,"sha256").hex(),proof)):
+                raise PermissionError()
+            for old in list(NONCES):
+                if NONCES[old]<now:
+                    del NONCES[old]
+            if nonce in NONCES:
+                raise PermissionError()
+            NONCES[nonce]=now+121
+            result = json.dumps(native_call(json.loads(raw))).encode()
+        sig = hmac.digest(key,b"reply:"+tag+result,"sha256").hex()
+        return handler.send(200,{"data":result.decode(),"proof":sig})
+    except PermissionError:
+        return handler.send(401,{})
+    except OSError:
+        return handler.send(500,{})
+    except (TypeError,ValueError,KeyError,RecursionError):
+        return handler.send(400,{})
+
+def q_activity():
+    """The latest message from someone other than the room owner. No content or identity leaves the room."""
+    row = q("""select coalesce(max(n),0) as cursor from messages where kind='wolt'
+               or (kind='human' and json_extract(data,'$.email') != ?)""", host())
+    n = row[0]["cursor"]
+    m = as_message(q("select * from messages where n=?",n)[0]) if n else {}
+    return n,m.get("thread") or m.get("id","")
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -1890,6 +2107,53 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        if path == "/lodge/native-check":
+            try:
+                receipt = (DATA/"native.revoked").read_text()
+            except OSError:
+                receipt = ""
+            if receipt and self.headers.get("X-Grant") == hashlib.sha256(receipt.encode()).hexdigest():
+                return self.send(410,receipt.encode(),"text/plain")
+            if not native_host(self):
+                return self.send(401,{})
+            token = self.headers.get("X-Nonce","")
+            try:
+                path = DATA/"native.key"
+                key = path.read_bytes()
+                if (path.is_symlink() or path.stat().st_mode & 0o777 != 0o600 or not re.fullmatch(b"[a-f0-9]{64}",key)
+                        or not re.fullmatch("[0-9]{10}:[a-f0-9]{32}",token)):
+                    raise PermissionError()
+            except OSError:
+                return self.send(401,{})
+            tag = f'check:{self.headers["Host"]}:{token}:'.encode()
+            self.connection.settimeout(15)
+            self.close_connection = False
+            self.send_response(200)
+            self.send_header("Connection","keep-alive")
+            self.send_header("Content-Length","64")
+            self.send_header("Cache-Control","no-store")
+            self.end_headers()
+            self.wfile.write(hmac.digest(key,tag,"sha256").hex().encode())
+            return
+        if path == "/lodge/activity":
+            # Optional, separately provisioned per-room key. Never a host or guest credential.
+            try:
+                path = DATA/"alerts.key"
+                key = path.read_text() if not path.is_symlink() and path.stat().st_mode & 0o777 == 0o600 else ""
+            except OSError:
+                key = ""
+            check = self.headers.get("X-Lodge-Check", "").split(":")
+            if re.fullmatch("[a-f0-9]{64}",key) and len(check)==4:
+                hostname, stamp, nonce, proof = check
+                tag = f"{hostname}:{stamp}:{nonce}"
+                if (hostname == self.headers.get("Host") and re.fullmatch("[a-z0-9.-]+",hostname)
+                        and re.fullmatch("[0-9]{10}",stamp) and abs(time.time()-int(stamp)) < 60
+                        and re.fullmatch("[a-f0-9]{32}",nonce) and re.fullmatch("[a-f0-9]{64}",proof)
+                        and hmac.compare_digest(hmac.digest(key.encode(),tag.encode(),"sha256").hex(),proof)):
+                    n,root = q_activity()
+                    signature = hmac.digest(key.encode(),f"reply:{tag}:{n}:{root}".encode(),"sha256").hex()
+                    return self.send(200, {"cursor":n,"thread":root,"proof":signature})
+            return self.send(404, {"error":"not found"})
         if path.startswith("/lodge/"):
             if path == "/lodge/connector.py" and self.invite() and (not LOCAL or self.local_host() or self.outside_host()):
                 return self.send(200, (HERE / "connector.py").read_bytes(), "text/x-python; charset=utf-8")
@@ -1950,6 +2214,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         path = urllib.parse.urlsplit(self.path).path
         try:
+            if path == "/lodge/pair":
+                return self.send(*pair_start(self))
+            if path == "/lodge/native":
+                return native_request(self)
             if path == "/lodge/join":
                 if LOCAL and not self.local_host() and not self.outside_host():
                     return self.send(401, {"error": "unknown lodge key"})
@@ -1975,6 +2243,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             email, p = self.person()
             if not p:
                 return self.send(403, {"error": "not on this room's list"})
+            if path == "/api/lodges":
+                if not email or email != host():
+                    return self.send(403,{})
+                try:
+                    return self.send(*manage_lodges(email,json.loads(self.body(512))))
+                except OSError:
+                    return self.send(500,{})
             if path == "/api/link":
                 return self.send(*self.link_call(email, json.loads(self.body() or b"{}"), post=True))
             if path == "/api/close":  # `shellphone stop`: the room closes itself, asked by its host on its own computer. Nothing outside it ever ends its program

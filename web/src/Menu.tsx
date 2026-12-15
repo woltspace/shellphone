@@ -1,4 +1,5 @@
 // The ☰ menu: this room's settings (people and agents live on their own cards, pulled down on the chats). It slides in from the left, like Slack's.
+import { LodgePair } from "./LodgePair";
 import { useState } from "react";
 import { Bell, BellOff, BellRing, Check, ChevronRight, Squirrel, UserPlus } from "lucide-react";
 import { call, relayHost, relayRoom } from "./relay";
@@ -30,6 +31,7 @@ export function Menu({ open, panel, scrim, touch, close, title, me, host, wolts,
           <Check size={20} className="text-acc" />
         </button>
         <div className={sec}>This room</div>
+        {!relayRoom && me && me === host && <LodgePair />}
         {!relayRoom && <button type="button" onClick={push.state === "ask" ? push.turnOn : undefined} className={row}>
           {push.state === "on" ? <BellRing size={20} className="text-acc" /> : push.state === "ask" ? <Bell size={20} className="text-acc" /> : <BellOff size={20} className="text-dim" />}
           <span className="flex-1">Notifications<small className="block text-xs text-dim">{push.state === "on" ? "On for this phone" : push.state === "ask" ? "Tap to turn on for this phone" : push.state === "none" ? "This shell doesn't send notifications yet" : "Not available here (add the app to your home screen)"}</small></span>

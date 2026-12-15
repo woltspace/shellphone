@@ -57,6 +57,14 @@ class Doorway(unittest.TestCase):
     def status(self, got):
         return int(got.split(b" ", 2)[1])
 
+    def test_native_routes_are_private_even_with_valid_credentials(self):
+        key, _ = self.agent()
+        for extra in ("", self.cookie(), f"Authorization: Bearer {key}\r\n"):
+            for method, route in (("POST", "pair"), ("POST", "native"), ("GET", "native-check"), ("GET", "activity")):
+                with self.subTest(method=method, route=route):
+                    req = f"{method} /lodge/{route}?probe=1 HTTP/1.1\r\nHost: {NAME}\r\n{extra}Content-Length: 0\r\n\r\n"
+                    self.assertEqual(self.status(self.send(req.encode())), 403)
+
     def test_a_listed_shared_room_is_served_with_its_own_key_check(self):
         self.assertEqual(self.status(self.get()), 200)
         self.assertEqual(self.status(self.get("/api/state")), 403)
