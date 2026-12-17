@@ -948,6 +948,9 @@ def _indent(what, by=2):
 
 
 def main():
+    if sys.argv[1:2] == ["connector"]:
+        from .cloud import main as cloud_main
+        return cloud_main(sys.argv[2:])
     if len(sys.argv) == 1:
         return hello()
     if len(sys.argv) > 1 and sys.argv[1] in CONNECTOR:  # after join, the connector's own commands, with the default folder filled in
