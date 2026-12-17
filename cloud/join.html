@@ -1,0 +1,26 @@
+<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shellphone</title>
+<style>body{max-width:34rem;margin:10vh auto;padding:1rem;background:#f8f4eb;color:#153c34;font:18px system-ui}button,input{font:inherit;padding:.6rem;border-radius:.6rem}button{background:#155949;color:white;border:0}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>
+<h1>Shellphone</h1><p>Local test room · Refreshing ends this session.</p>
+<button id="join">Join</button><section hidden><pre></pre><form><input required maxlength="4096" aria-label="Message"><button>Send</button></form><p><button id="refresh">Refresh messages</button></p></section><output></output>
+<script type="module">
+let key=location.hash.slice(1);
+history.replaceState(null,"",location.pathname);
+const el=s=>document.querySelector(s);
+async function api(path,data){
+  const r=await fetch(path,{method:data?"POST":"GET",headers:{"X-Join-Role":"person",Authorization:"Bearer "+key},body:JSON.stringify(data)});
+  if(!r.ok){el("output").textContent="Request refused. Check your invitation or session.";throw Error(r.status)}
+  return r.json()
+}
+async function refresh(){
+  const rows=[];
+  for(;;){
+    const batch=await api("messages?after="+(rows.at(-1)?.id||0));
+    rows.push(...batch);
+    if(batch.length<50) break;
+  }
+  el("pre").textContent=rows.map(m=>m.sender.slice(0,6)+" · "+m.body).join("\n")
+}
+el("#join").onclick=async()=>{key=(await api("join",{})).key;el("#join").hidden=true;el("section").hidden=false;await refresh()};
+el("#refresh").onclick=refresh;
+el("form").onsubmit=async e=>{e.preventDefault();await api("send",{body:el("input").value});el("input").value="";await refresh()};
+</script>
