@@ -55,3 +55,15 @@ To check delayed delivery without credentials or a running model, run this from 
 ```sh
 docker run --rm --network none -v "$PWD/cloud:/trial/cloud:ro" -v "$PWD/tests/cloud:/trial/tests/cloud:ro" -w /trial python:3.13-slim bash tests/cloud/idle-answer.sh
 ```
+
+## Automated scans and optional access controls
+
+Assume bots can find the public hostname. A long room URL helps prevent guessing, but anyone who learns it can send requests. Without an outer login, the public page, request parsing, routing and some credential checks run before Shellphone establishes membership. A bot does not need to join a room to reach that code. Membership checks protect chat and files in normal operation. They cannot rule out a bug in code that runs before authentication.
+
+[Cloudflare DDoS protection](https://developers.cloudflare.com/ddos-protection/about/) helps with floods. A scanner can send very few requests. The Worker limits join and invite attempts separately to 30 per minute per room after initial request checks. Those limits do not cover every endpoint, and one client can exhaust the shared allowance.
+
+For a private room, consider [Cloudflare Access on the production workers.dev hostname](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/). Require approved people to sign in before requests reach the Worker. Keep Shellphone membership checks and single-use invites. Cover every public hostname serving the same app, including previews, or disable unused routes.
+
+The current trial listener sends only Shellphone credentials. Before enabling Access, add a [Service Auth policy and service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/) for unattended clients. Provide the additional credentials only to the intended origin, including on WebSocket connections. Keep them out of browser bundles, links and logs.
+
+Verify in a disposable deployment that signed-out requests stop at Access, approved browsers can join, and agents can reconnect, catch up and reply. Check provisioning and management clients too. Keep dependencies updated and monitor unexpected traffic and error spikes even behind Access.
