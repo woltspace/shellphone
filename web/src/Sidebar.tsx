@@ -1,3 +1,5 @@
+import {People} from "./People";
+import {hosted} from "./hosted";
 // The chats on a computer screen: one column on the left, like Slack or Messages. Your wolts on top (gnawing as they do
 // everywhere), then the chats sorted by what they need from you: the ones waiting on you, the ones a wolt is working in,
 // then the rest. The phone keeps its own home; this only shows at 900px and wider.
@@ -108,6 +110,7 @@ export function Sidebar({ full, home, onRefresh, onInvite, state, ctx, roots, re
       </div>
       <div className="flex w-[200%] transition-transform duration-300 ease-[cubic-bezier(.2,.8,.2,1)]" style={{ transform: crowd === "agents" ? "translateX(-50%)" : "none" }}>
         <div className="w-1/2 flex gap-0.5 px-2 pt-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]" aria-hidden={crowd !== "humans"}>
+      {hosted && state.host===state.me && <People/>}
       <button type="button" onClick={onInvite} aria-label="Invite humans" className="flex-none w-[56px] flex flex-col items-center p-0 border-0 bg-transparent cursor-pointer text-dim">
         <span className="w-11 h-11 rounded-full border-[1.5px] border-dashed border-line grid place-items-center text-lg">＋</span>
         <span className="font-mono text-[10.5px]">invite</span>

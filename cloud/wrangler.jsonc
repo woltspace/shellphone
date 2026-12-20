@@ -1,0 +1,8 @@
+{
+  "name":"shellphone-streams",
+  "main":"worker.js",
+  "compatibility_date":"2025-12-01",
+  "durable_objects":{"bindings":[{"name":"ROOMS","class_name":"Room"},{"name":"STREAMS","class_name":"StreamObject"}]},
+  "migrations":[{"tag":"v1","new_sqlite_classes":["Room","StreamObject"]}],
+  "r2_buckets":[{"binding":"FILES","bucket_name":"local-files"}]
+}

@@ -1,3 +1,4 @@
+import { hosted } from "./hosted";
 // Handing a link over: a small window with the link, Copy, and Share (the phone's own share sheet, where there is one).
 // Used for "Invite humans" from the menu and from the chat list, and for the host's own link.
 import { useEffect, useState } from "react";
@@ -6,6 +7,10 @@ import { inviteLink, relayHost, relayRoom } from "./relay";
 
 // The room's invite for humans: through the relay for a room started there, else the room's own shared link (if it's shared).
 export async function roomInvite(): Promise<{ url?: string; why?: string }> {
+  if (hosted) {
+    const r=await fetch("invite",{method:"POST",body:JSON.stringify({role:"person"})});
+    return r.ok ? {url:(await r.json()).link} : {why:"Ask the host for a one-time invite."};
+  }
   if (relayRoom) {
     if (!relayHost) return { why: "Only the host can invite humans. Message them to ask." };
     const url = await inviteLink();

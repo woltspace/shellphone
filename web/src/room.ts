@@ -1,5 +1,6 @@
 // The room's log, as the page sees it. The room server is the only truth: this file only reads /api/state and posts back.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { hosted, cloudCall, subscribe } from "./hosted";
 import { call, needsName, onRelayNews, relayRoom } from "./relay";
 
 export type Person = { email: string; name: string; color: string; guest?: boolean };  // guest: came in with the invite link, name not checked
@@ -43,12 +44,12 @@ export type State = {
 export const sending = { n: 0 };
 export async function send(url: string, init: RequestInit) {
   sending.n++;
-  try { return await (relayRoom ? call(url, init) : fetch(url, init)).catch(() => null); } finally { sending.n--; }
+  try { return await (hosted ? cloudCall(url,init) : relayRoom ? call(url, init) : fetch(url, init)).catch(() => null); } finally { sending.n--; }
 }
 // A send that says how far the upload has got (0..1). On this page's own room the browser reports it; through the
 // relay the pipe doesn't, so it is just sent. Either way the answer is a Response, or null when it never arrived.
 export function sendWithProgress(url: string, init: RequestInit, onUp: (part: number) => void): Promise<Response | null> {
-  if (relayRoom) return send(url, init);
+  if (hosted || relayRoom) return send(url, init);
   sending.n++;
   return new Promise((done) => {
     const x = new XMLHttpRequest();
@@ -121,7 +122,7 @@ export function useRoom() {
     const kick = () => { if (busy) again = true; else { clearTimeout(timer); poll(); } };
     let waiting: (() => void)[] = [];
     ask.current = () => new Promise<void>((res) => { waiting.push(res); kick(); });
-    const off = relayRoom ? onRelayNews(kick) : () => {};
+    const off = hosted ? subscribe(kick) : relayRoom ? onRelayNews(kick) : () => {};
     const shown = () => { if (document.visibilityState === "visible") kick(); };
     if (relayRoom) document.addEventListener("visibilitychange", shown);
     async function poll() {
@@ -129,10 +130,10 @@ export function useRoom() {
       busy = true;  // a guest picks a name first; until then the room has nothing for them
       try {
         const url = `/api/state?after=${after.current}&rx=${rx.current}${document.visibilityState === "visible" ? "&here=1" : ""}`;
-        const r = await (relayRoom ? call(url) : fetch(url, { cache: "no-store" }));
+        const r = await (hosted ? cloudCall(url) : relayRoom ? call(url) : fetch(url, { cache: "no-store" }));
         if (r.status === 403) { busy = false; waiting.splice(0).forEach((f) => f()); setError("You're not on this room's list."); return; }
         const s = (await r.json()) as State & { messages: Msg[]; news?: boolean; rx?: number };
-        pushes = !!relayRoom && s.news === true;  // an older host never sends news: keep asking every 2 s
+        pushes = (hosted || !!relayRoom) && s.news === true;  // an older host never sends news: keep asking every 2 s
         // a new version of the page: reload, but not in the middle of recording, typing or sending (it waits, then reloads)
         // (through the relay the page comes from the relay, not the room: the room's version says nothing about it)
         if (!relayRoom && version.current && s.version && s.version !== version.current) { if (!document.querySelector("[data-busy]") && !sending.n) return location.reload(); }
