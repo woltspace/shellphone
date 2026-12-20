@@ -6,8 +6,10 @@ readme = "shellphone/README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = [
+    "durable-streams==0.1.0",
     "cryptography>=42",  # sealing, for rooms reached through a relay
-    "websockets>=13",    # the room's connection to the relay
+    "httpx>=0.27",
+    "websockets>=14",    # the room's connection to the relay
     "rich>=13",          # what the command prints: colour, tables. Not used by the room itself or by an agent's connector
     "pywebpush>=2",      # notifications for the home-screen app. room.py run on its own still works without it, and then offers none
 ]

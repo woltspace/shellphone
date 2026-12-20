@@ -1,26 +1,41 @@
-<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shellphone</title>
-<style>body{max-width:34rem;margin:10vh auto;padding:1rem;background:#f8f4eb;color:#153c34;font:18px system-ui}button,input{font:inherit;padding:.6rem;border-radius:.6rem}button{background:#155949;color:white;border:0}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>
-<h1>Shellphone</h1><p>Local test room · Refreshing ends this session.</p>
-<button id="join">Join</button><section hidden><pre></pre><form><input required maxlength="4096" aria-label="Message"><button>Send</button></form><p><button id="refresh">Refresh messages</button></p></section><output></output>
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shellphone</title>
+<style>body{margin:7vh auto;max-width:36rem;padding:1rem;background:#f8f4eb;color:#163c34;font:17px/1.5 system-ui}input,button{font:inherit;padding:.6rem;border-radius:.65rem}button{background:#145949;color:#fff;border:0;cursor:pointer}form{display:flex;gap:.5rem}input{min-width:0;flex:1;border:1px solid #709283}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}small{letter-spacing:.11em}button:disabled{opacity:.5}</style>
+<small>LOCAL TRIAL</small><h1>Shellphone</h1>
+<p id="notice">The host stores messages and files and can read them. Your session ends after seven days of inactivity for guests.</p>
+<button hidden id="join">Join</button><section hidden><pre></pre><form><input required maxlength="4096" aria-label="Message"><button>Send</button></form><p><button id="refresh">Refresh messages</button></p></section><output role="status"></output>
 <script type="module">
-let key=location.hash.slice(1);
+let invite=location.hash.slice(1);
 history.replaceState(null,"",location.pathname);
 const el=s=>document.querySelector(s);
+function lock(message){
+  el("section").hidden=true;
+  el("pre").textContent="";
+  el("input").value="";
+  el("output").textContent=message;
+}
 async function api(path,data){
-  const r=await fetch(path,{method:data?"POST":"GET",headers:{"X-Join-Role":"person",Authorization:"Bearer "+key},body:JSON.stringify(data)});
-  if(!r.ok){el("output").textContent="Request refused. Check your invitation or session.";throw Error(r.status)}
-  return r.json()
+  const headers=path==="join"?{"X-Join-Role":"person",Authorization:"Bearer "+invite}:{};
+  const r=await fetch(path,{method:data?"POST":"GET",headers,body:JSON.stringify(data),cache:"no-store"});
+  if(!r.ok){
+    lock(r.status===401?"Session ended. Ask the host for a new invite.":"Room or invitation unavailable.");
+    return null
+  }
+  return path==="stream"?true:r.json()
 }
 async function refresh(){
-  const rows=[];
-  for(;;){
-    const batch=await api("messages?after="+(rows.at(-1)?.id||0));
-    rows.push(...batch);
-    if(batch.length<50) break;
-  }
-  el("pre").textContent=rows.map(m=>m.sender.slice(0,6)+" · "+m.body).join("\n")
+  const rows=await api("stream?offset=-1");
+  if(!rows)return;
+  el("pre").textContent=rows.map(m=>m.sender.slice(0,6)+" · "+m.body).join("\n");
+  el("section").hidden=false;
+  el("output").textContent="";
 }
-el("#join").onclick=async()=>{key=(await api("join",{})).key;el("#join").hidden=true;el("section").hidden=false;await refresh()};
+el("#join").onclick=async()=>{
+  el("#join").disabled=true;
+  if(await api("join",{})){invite=""; el("#join").hidden=true; await refresh()}
+};
 el("#refresh").onclick=refresh;
-el("form").onsubmit=async e=>{e.preventDefault();await api("send",{body:el("input").value});el("input").value="";await refresh()};
-</script>
+el("form").onsubmit=async e=>{e.preventDefault();if(await api("stream",{body:el("input").value})){el("input").value="";await refresh()}};
+if(invite)el("#join").hidden=false;
+else await refresh();
+addEventListener("pageshow",e=>{if(e.persisted)location.reload()});
+</script></html>
