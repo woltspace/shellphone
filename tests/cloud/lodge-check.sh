@@ -8,6 +8,6 @@ const res=await api.post(a.base+"grant",{headers:{Authorization:"Bearer "+a.key}
 if(!res.ok())process.exit(1);await api.dispose()})();'
 docker exec -e HOME=/tmp/fixture "$AGENT" /tmp/clean/bin/shellphone connector rotate
 docker exec -d -e HOME=/tmp/fixture "$AGENT" sh -c 'echo $$ >/tmp/listener; exec /tmp/clean/bin/shellphone connector lodge test-session >/tmp/listen.log 2>&1'
-sleep 3
+docker exec "$AGENT" sh -ec 'for i in $(seq 60); do test -s /tmp/deliveries && break; sleep 0.5; done'
 docker exec "$AGENT" sh -ec 'tail -5 /tmp/listen.log; test "$(wc -l </tmp/deliveries)" = 1'
 echo 'PASS catch-up delivered to fixture'
